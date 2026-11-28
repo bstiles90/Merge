@@ -26,6 +26,21 @@ static juce::String peakMemoryText()
    #endif
 }
 
+#if JUCE_MAC
+bool macAudioUnitIsIntelOnly (const juce::String& codes); // MacSupport.mm
+#endif
+
+/** An Audio Unit with no Apple Silicon code: macOS runs it in a helper process (see MacSupport.mm). */
+static bool runsUnderRosetta (const juce::PluginDescription& d)
+{
+   #if JUCE_MAC
+    return d.pluginFormatName == "AudioUnit" && macAudioUnitIsIntelOnly (d.fileOrIdentifier.fromLastOccurrenceOf ("/", false, false));
+   #else
+    juce::ignoreUnused (d);
+    return false;
+   #endif
+}
+
 // ======================================================================= HostedInsert
 HostedInsert::HostedInsert (std::unique_ptr<juce::AudioPluginInstance> inst, int stripCh, double sr, int block)
     : instance (std::move (inst)), stripChannels (stripCh)
@@ -686,11 +701,14 @@ void PluginHost::pumpLoadQueue()
                 sl.insert = ins;
                 auto& p = ins->plugin();
                 const auto desc = p.getPluginDescription(); // vendor / version / format: which plugin map applies
+                const bool intelOnly = runsUnderRosetta (desc);
+                if (intelOnly) std::cout << "[insert] " << p.getName() << " has no Apple Silicon code: macOS runs it in a helper process (Rosetta)" << std::endl;
                 std::cout << "[insert] ready " << p.getName() << " (" << slotId << ")" << (stateApplied ? " with its settings" : "") << std::endl;
                 send (obj ({ { "type", "insert.ready" }, { "slotId", slotId }, { "pluginId", pluginId }, { "name", p.getName() },
                              { "latency", ins->getLatency() }, { "hasEditor", p.hasEditor() }, { "channels", ins->getPluginChannels() },
                              { "stateApplied", stateApplied }, { "params", ins->describeParams() },
-                             { "vendor", desc.manufacturerName }, { "version", desc.version }, { "format", desc.pluginFormatName } }));
+                             { "vendor", desc.manufacturerName }, { "version", desc.version }, { "format", desc.pluginFormatName },
+                             { "intelOnly", intelOnly } }));
                 if (onInstancesChanged) onInstancesChanged(); // now it joins the audio path
                 finishLoad();
             });

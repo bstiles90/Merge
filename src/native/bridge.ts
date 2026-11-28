@@ -43,6 +43,8 @@ export interface NativeInsert {
   vendor?: string;
   version?: string;
   format?: string;
+  /** an Audio Unit without Apple Silicon code: macOS runs it in a helper process (Rosetta) */
+  intelOnly?: boolean;
 }
 
 export interface NativeDevice {
@@ -240,6 +242,14 @@ if (typeof window !== 'undefined') {
   window.addEventListener('drop', (e) => { if (files(e)) e.preventDefault(); });
 }
 
+const intelOnlyNames = new Set<string>();
+/** Tell the engineer about plugins macOS has to run under Rosetta (they can make playback break up). */
+function noteIntelOnly(name: string) {
+  intelOnlyNames.add(name);
+  const list = [...intelOnlyNames];
+  useNative.setState({ notice: `Intel-only plugin${list.length > 1 ? 's' : ''} (no Apple Silicon version): ${list.join(', ')}. macOS runs ${list.length > 1 ? 'them' : 'it'} in a separate helper process, which can make playback break up: update or bypass ${list.length > 1 ? 'them' : 'it'}.` });
+}
+
 export function askPeaks(st: ConsoleState) {
   for (const c of st.clips)
     if (c.file && !getMedia(c.bufferId) && !peaksAsked.has(c.file)) {
@@ -401,7 +411,8 @@ function onMessage(m: any) {
       setInsert(m.slotId, { loading: true, error: undefined });
       break;
     case 'insert.ready': {
-      setInsert(m.slotId, { loading: false, name: m.name, latency: m.latency, hasEditor: m.hasEditor, params: m.params, error: undefined, vendor: m.vendor, version: m.version, format: m.format });
+      setInsert(m.slotId, { loading: false, name: m.name, latency: m.latency, hasEditor: m.hasEditor, params: m.params, error: undefined, vendor: m.vendor, version: m.version, format: m.format, intelOnly: !!m.intelOnly });
+      if (m.intelOnly) noteIntelOnly(m.name);
       const slot = findSlot(stateOnly(useConsole.getState()), m.slotId);
       if (slot?.state && !m.stateApplied) {
         engineState.set(m.slotId, slot.state);

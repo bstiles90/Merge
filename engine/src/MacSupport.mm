@@ -5,6 +5,10 @@
 #import <objc/runtime.h>
 #include <juce_core/juce_core.h>
 #include <functional>
+#include <algorithm>
+#include <cstring>
+#include <map>
+#include <string>
 
 namespace merge
 {
@@ -91,6 +95,73 @@ bool macOnFileDrop (void* windowNSView, std::function<void (const juce::StringAr
         class_replaceMethod (cls, sel, (IMP) mergePerformDrag, "B@:@");
     }
     return true;
+}
+
+// ---- Audio Units without Apple Silicon code
+// macOS runs such a plugin in a separate helper process under Rosetta (AUHostingCompatibilityService),
+// and every audio block makes a round trip to it: playback can break up badly with low CPU use.
+static std::string fourCCKey (CFStringRef s)
+{
+    char buf[16] = {};
+    if (s == nullptr || ! CFStringGetCString (s, buf, sizeof (buf), kCFStringEncodingMacRoman)) return {};
+    return std::string (buf, std::min<size_t> (4, std::strlen (buf)));
+}
+
+static void scanComponentFolder (NSString* folder, std::map<std::string, bool>& intelOnly)
+{
+    NSArray<NSString*>* names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath: folder error: nil];
+    for (NSString* name in names)
+    {
+        if (! [name.pathExtension isEqualToString: @"component"]) continue;
+        NSURL* url = [NSURL fileURLWithPath: [folder stringByAppendingPathComponent: name]];
+        CFBundleRef bundle = CFBundleCreate (kCFAllocatorDefault, (__bridge CFURLRef) url);
+        if (bundle == nullptr) continue;
+        bool arm = false, any = false;
+        if (CFArrayRef archs = CFBundleCopyExecutableArchitectures (bundle))
+        {
+            for (CFIndex k = 0; k < CFArrayGetCount (archs); ++k)
+            {
+                SInt32 a = 0;
+                CFNumberGetValue ((CFNumberRef) CFArrayGetValueAtIndex (archs, k), kCFNumberSInt32Type, &a);
+                any = true;
+                if (a == 0x0100000c) arm = true; // kCFBundleExecutableArchitectureARM64
+            }
+            CFRelease (archs);
+        }
+        if (CFArrayRef comps = (CFArrayRef) CFBundleGetValueForInfoDictionaryKey (bundle, CFSTR ("AudioComponents")))
+        {
+            if (CFGetTypeID (comps) == CFArrayGetTypeID())
+                for (CFIndex k = 0; k < CFArrayGetCount (comps); ++k)
+                {
+                    CFDictionaryRef d = (CFDictionaryRef) CFArrayGetValueAtIndex (comps, k);
+                    if (CFGetTypeID (d) != CFDictionaryGetTypeID()) continue;
+                    const auto key = fourCCKey ((CFStringRef) CFDictionaryGetValue (d, CFSTR ("type"))) + ","
+                                   + fourCCKey ((CFStringRef) CFDictionaryGetValue (d, CFSTR ("subtype"))) + ","
+                                   + fourCCKey ((CFStringRef) CFDictionaryGetValue (d, CFSTR ("manufacturer")));
+                    intelOnly[key] = any && ! arm;
+                }
+        }
+        CFRelease (bundle);
+    }
+}
+
+/** codes: "type,subtype,manufacturer" (as in a JUCE Audio Unit identifier). True if the plugin's
+    bundle has no Apple Silicon (arm64) code. Only meaningful on Apple Silicon Macs. */
+bool macAudioUnitIsIntelOnly (const juce::String& codes)
+{
+   #if defined (__arm64__) || defined (__aarch64__)
+    static std::map<std::string, bool> intelOnly = [] {
+        std::map<std::string, bool> m;
+        scanComponentFolder (@"/Library/Audio/Plug-Ins/Components", m);
+        scanComponentFolder ([NSHomeDirectory() stringByAppendingPathComponent: @"Library/Audio/Plug-Ins/Components"], m);
+        return m;
+    }();
+    const auto it = intelOnly.find (codes.toStdString());
+    return it != intelOnly.end() && it->second;
+   #else
+    juce::ignoreUnused (codes);
+    return false;
+   #endif
 }
 
 } // namespace merge

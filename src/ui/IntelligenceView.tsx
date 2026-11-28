@@ -25,7 +25,7 @@ function PluginCard({ ins, onlyCandidates }: { ins: InventoryInsert; onlyCandida
       <div className="section-title" style={{ cursor: 'pointer' }} onClick={() => setOpen(!open)}>
         <span>{open ? '▾' : '▸'} {ins.order}. {ins.plugin}</span>
         <span className="hint" style={{ textTransform: 'none', fontWeight: 400 }}>
-          {[ins.vendor, ins.version, ins.format].filter(Boolean).join(' · ')}{ins.bypass ? ' · bypassed' : ''}
+          {[ins.vendor, ins.version, ins.format].filter(Boolean).join(' · ')}{ins.bypass ? ' · bypassed' : ''}{ins.intelOnly ? ' · INTEL ONLY (runs under Rosetta)' : ''}
         </span>
       </div>
       <div className="hint">

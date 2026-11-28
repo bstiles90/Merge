@@ -93,6 +93,8 @@ export interface InventoryInsert {
   vendor?: string;
   version?: string;
   format?: string;
+  /** no Apple Silicon code: runs in a macOS helper process (Rosetta) */
+  intelOnly?: boolean;
   bypass: boolean;
   /** loaded in the engine right now (parameters are only known for loaded plugins) */
   loaded: boolean;
@@ -134,6 +136,7 @@ function insertsOf(list: InsertSlot[], native: Record<string, NativeInsert>): In
       vendor: n?.vendor || undefined,
       version: n?.version || undefined,
       format: n?.format || formatFromId(ins.pluginId),
+      intelOnly: n?.intelOnly || undefined,
       bypass: ins.bypass,
       loaded: !!n && !n.loading && !n.error,
       error: n?.error,
