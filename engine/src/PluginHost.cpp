@@ -158,7 +158,7 @@ juce::var HostedInsert::describeParams (const std::vector<int>* only) const
         out.add (juce::var (o));
     };
     if (only) for (int i : *only) add (i);
-    else for (int i = 0; i < juce::jmin (params.size(), 512); ++i) add (i);
+    else for (int i = 0; i < juce::jmin (params.size(), 2048); ++i) add (i); // Pro-Q 4 has more than 512
     return out;
 }
 

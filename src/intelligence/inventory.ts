@@ -43,15 +43,24 @@ export function proposeRole(pluginName: string): Proposal {
   return KNOWN.find((k) => k.match.test(pluginName))?.proposal ?? { role: 'unknown', meaning: 'not recognised: left alone', neverTouch: true };
 }
 
-export type Hint = 'candidate' | 'never' | 'context';
+export type Hint = 'candidate' | 'never' | 'context' | 'meter';
 
 // Controls that change latency, topology or character: never moved, whatever the plugin.
 const NEVER = /look-?ahead|oversampl|bypass|\bmode\b|side-?chain|\bsc\b|character|style|quality|latency|\bmidi\b|preset|routing|channel mode|\bm\/s\b|mid.?side|solo|\bmute\b/i;
 
-/** Parameter hint for a plugin role: candidate (may be proposed for permission), never, or context (read only). */
-export function hintFor(role: Role, kind: Proposal['kind'], paramName: string): Hint {
+// Read-only outputs some plugins expose (gain reduction, VU): useful for measuring, never set.
+const METER = /meter|\bvu\b|vu (display|in|out)|peak ?led|reduction meter|gr-?meter/i;
+
+/** Parameter hint for a plugin role: candidate (may be proposed for permission), never, meter
+    (read-only output, useful for measuring) or context (read only). `steps` > 0 = a switch or menu. */
+export function hintFor(role: Role, kind: Proposal['kind'], paramName: string, steps = 0): Hint {
+  if (METER.test(paramName) && !/display|scale|show/i.test(paramName)) return 'meter';
   if (NEVER.test(paramName)) return 'never';
+  // Waves exposes internal copies of its knobs ("Input_1", "Peak Reduction_3"): never set those
+  if (/_\d+$/.test(paramName)) return 'never';
   const n = paramName.toLowerCase();
+  // switches and modes (auto gain, auto threshold, lock...) and panning are never moved by Intelligence
+  if (steps > 0 || /\bauto\b|\block\b|\bpan\b/.test(n)) return 'context';
   if (role === 'compressor') {
     if (kind === 'threshold' && /thresh/.test(n)) return 'candidate';
     if (kind === 'drive' && /^input|in gain|input gain/.test(n)) return 'candidate';
@@ -139,7 +148,7 @@ function insertsOf(list: InsertSlot[], native: Record<string, NativeInsert>): In
         label: p.label,
         value: p.value,
         steps: p.steps,
-        hint: proposed.neverTouch ? 'never' : hintFor(proposed.role, proposed.kind, p.name),
+        hint: proposed.neverTouch ? 'never' : hintFor(proposed.role, proposed.kind, p.name, p.steps),
       })),
     };
   });

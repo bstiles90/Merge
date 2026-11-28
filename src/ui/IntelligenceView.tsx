@@ -8,11 +8,12 @@ import { buildInventory, type Hint, type InventoryInsert } from '../intelligence
 import { sendNative, useNative } from '../native/bridge';
 import { EMBEDDED } from '../native/embedded';
 
-const HINT_LABEL: Record<Hint, string> = { candidate: 'candidate', never: 'never', context: '' };
+const HINT_LABEL: Record<Hint, string> = { candidate: 'candidate', never: 'never', context: '', meter: 'meter (read only)' };
 const HINT_STYLE: Record<Hint, React.CSSProperties> = {
   candidate: { color: 'var(--accent)', fontWeight: 700 },
   never: { color: 'var(--dim)' },
   context: {},
+  meter: { color: 'var(--text-secondary)', fontStyle: 'italic' },
 };
 
 function PluginCard({ ins, onlyCandidates }: { ins: InventoryInsert; onlyCandidates: boolean }) {

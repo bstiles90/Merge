@@ -38,6 +38,27 @@ describe('plugin roles (proposals)', () => {
     expect(hintFor('eq', undefined, 'Band 3 Frequency')).toBe('context');
     expect(hintFor('eq', undefined, 'Oversampling')).toBe('never');
   });
+  it('real Waves / FabFilter parameter lists (first plugin list from the Intelligence Beta)', () => {
+    // CLA-76: Input / Output are the knobs; Input_1..17 are internal copies; Auto Makeup is a switch
+    expect(hintFor('compressor', 'drive', 'Input')).toBe('candidate');
+    expect(hintFor('compressor', 'drive', 'Output')).toBe('candidate');
+    expect(hintFor('compressor', 'drive', 'Input_7')).toBe('never');
+    expect(hintFor('compressor', 'drive', 'Auto Makeup', 2)).toBe('context');
+    expect(hintFor('compressor', 'drive', 'Reduction Meter')).toBe('meter');
+    // CLA-2A
+    expect(hintFor('compressor', 'peak-reduction', 'Peak Reduction')).toBe('candidate');
+    expect(hintFor('compressor', 'peak-reduction', 'Gain')).toBe('candidate');
+    expect(hintFor('compressor', 'peak-reduction', 'Peak Reduction_4')).toBe('never');
+    expect(hintFor('compressor', 'peak-reduction', 'GR-Meter')).toBe('meter');
+    expect(hintFor('compressor', 'peak-reduction', 'VU Display', 3)).toBe('context');
+    // Pro-C 3
+    expect(hintFor('compressor', 'threshold', 'Threshold')).toBe('candidate');
+    expect(hintFor('compressor', 'threshold', 'Auto Threshold', 2)).toBe('context');
+    expect(hintFor('compressor', 'threshold', 'Lock Auto Threshold', 2)).toBe('context');
+    expect(hintFor('compressor', 'threshold', 'Output Level')).toBe('candidate');
+    expect(hintFor('compressor', 'threshold', 'Output Pan')).toBe('context');
+    expect(hintFor('compressor', 'threshold', 'Meter Scale', 5)).toBe('context');
+  });
 });
 
 describe('buildInventory', () => {
