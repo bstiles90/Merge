@@ -69,6 +69,7 @@ The disturbances are the perturbation library (validation plan §3), now applied
 
 | Step | Intelligence may adjust | Disturbances | Pass (on ≥ 3 held-out songs) |
 |---|---|---|---|
+| 1-0 | **mix from flat** (engineer's idea): the six group faders start level; Intelligence builds the balance itself, group faders only, ±12 dB | none | reported against the profile, against the engineer's mix, and the engineer's mix against the profile; blind A/B engineer vs Intelligence. No pass mark yet: it tells us whether the profile plus the balance logic make a usable mix |
 | 1a | group/channel faders and trims | G (fader/trim ±3 dB), N (no problem), P (performance) | detection ≥ 90 %; ≥ 90 % of N/P trials with no action; feature distance to baseline cut ≥ 70 % (median) |
 | 1b | + one EQ band gain on vocals, guitars, keys | E (bell ±4 dB, shelf ±3 dB), C (E + G) | type accuracy ≥ 85 %, gain↔EQ confusion ≤ 10 %, band within ±1 octave ≥ 80 % |
 | 1c | + compression intensity of each channel's **compression chain as a whole**, keeping the engineer's staging (plugin architecture §14) | D (threshold −6 dB, ratio ×2), G* (gain into the compressor) | D detected ≥ 90 %, level compensated; G* reported (no gate) |
