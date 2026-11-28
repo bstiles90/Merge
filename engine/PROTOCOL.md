@@ -21,6 +21,12 @@ The engine renders that plan and keeps rendering the last one if the UI goes awa
 | `transport` | `playing, recording, program, seek, show, armed[{id,name,stereo}]` | Run / stop the transport; `seek` (seconds) jumps. Starting `recording` writes each armed channel's source (raw input, before gain) to its own 24-bit WAV in ~/Music/Merge Recordings/<show> <date>, plus `PGM (Main LR).wav` if `program`; stopping replies `record.done`. |
 | `media.import` | `track` (channel id or `multitrack`), `multiple` | Pick audio files; replies `media.imported` with `files[{file,name,duration,channels,sampleRate}]`. |
 | `media.peaks` | `file` | Waveform overview: replies `media.peaks` with `perSecond` and `peaks` (base64, one byte per bucket, max abs × 255). |
+| `midi.list` | — | Replies `midi.devices` and `netmidi`. |
+| `midi.use` | `inputs[], outputs[]` (port names) | Open exactly these MIDI ports for control surfaces; missing ones open when plugged in. |
+| `midi.out` | `port, msgs[][]` | Send raw MIDI (sysex included) to an open output. |
+| `netmidi.set` | `enabled, name` | Network MIDI: macOS turns the system network session on/off; Windows/Linux run Merge's own RTP-MIDI session (port `Merge Network MIDI`, Bonjour on Windows 10+). |
+| `netmidi.connect` / `netmidi.disconnect` | `host, port` / `address` | Invite a network MIDI device (its RTP-MIDI control port, usually 5004) / end it. |
+| `show.surfaces.load` / `show.surfaces.save` | — / `text` | Control surface setup for this computer (`surfaces.json`); load replies `surfaces {text}`. |
 | `insert.editor` | `slotId, open` | Open/close the plugin's own editor window (always-on-top). |
 | `insert.dock` | `slotId` | Dock that plugin's GUI inside the app window (one at a time). |
 | `insert.undock` | | Remove the docked GUI. |
@@ -59,6 +65,10 @@ The engine renders that plan and keeps rendering the last one if the UI goes awa
 
 | type | fields |
 |---|---|
+| `midi.devices` | `inputs[], outputs[], open{inputs, outputs}` (on connect, and when devices change) |
+| `midi.in` | `port, msgs[][]` (raw MIDI from an open input, batched) |
+| `netmidi` | `available, system, bonjour, enabled, name, port, portName, peers[{name, address, port, connected}]` |
+| `surfaces` | `text` (control surface setup, or null) |
 | `hello` | `engine, version, crashed` (the last run ended unexpectedly), `crashedPlugin? {kind: "render"\|"load", slotId, name}` (the plugin Merge was inside when it crashed: the console switches that slot off) |
 | `device` | `virtual, deviceType, inputDevice, outputDevice, sampleRate, bufferSize, latencyMs, inputs[], outputs[], sampleRates[], bufferSizes[], types[{name, inputs[], outputs[]}]` |
 | `meters` (30 Hz) | `ch[[peak, 0]×32], bus[[l,r]×8], main[l,r], mon[l,r], loud[momentary, shortTerm, integrated] (LUFS or null), pdc` (samples), `tp[l, r]` (program true peak, linear, 4× oversampled, max since last message) |

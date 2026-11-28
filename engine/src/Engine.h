@@ -5,6 +5,7 @@
 #include <map>
 #include <deque>
 #include "PluginHost.h"
+#include "MidiPorts.h"
 #include "WebSocketServer.h"
 
 namespace merge
@@ -82,6 +83,8 @@ private:
     Mixer mix;
     PluginHost plugins;
     WebSocketServer ws;
+    NetworkMidi netMidi; // RTP-MIDI / Bonjour surfaces
+    MidiPorts midi;      // control surfaces
     std::unique_ptr<VirtualDevice> virtualDevice;
     juce::var lastPlan;
     int chunkSeq = 0;

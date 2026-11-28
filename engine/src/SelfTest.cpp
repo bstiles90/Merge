@@ -4,8 +4,10 @@
 
 #include "Engine.h"
 #include "ConsoleWindow.h"
+#include "RtpMidi.h"
 #include <iostream>
 #include <cstdlib>
+#include <mutex>
 #if ! JUCE_WINDOWS
  #include <sys/wait.h>
  #include <unistd.h>
@@ -488,6 +490,59 @@ void testCrashAttribution()
    #endif
 }
 
+void testNetworkMidi()
+{
+    std::cout << "network MIDI (RTP-MIDI)" << std::endl;
+    using Bytes = std::vector<uint8_t>;
+    // the MIDI list parser: running status, delta times, sysex whole and in segments
+    {
+        std::vector<Bytes> got;
+        Bytes sx;
+        auto out = [&] (const Bytes& m) { got.push_back (m); };
+        const Bytes list { 0x0A, 0x90, 0x3C, 0x64, 0x00, 0x3E, 0x50, 0x00, 0xE0, 0x00, 0x40 }; // note, running-status note, pitchbend
+        RtpMidiSession::parseMidiList (list.data(), (int) list.size(), sx, out);
+        check (got.size() == 3 && got[1] == Bytes ({ 0x90, 0x3E, 0x50 }) && got[2] == Bytes ({ 0xE0, 0x00, 0x40 }), "parses a MIDI list (running status, delta times)",
+               juce::String ((int) got.size()) + " messages");
+        got.clear();
+        const Bytes seg1 { 0x04, 0xF0, 0x00, 0x66, 0xF0 }, seg2 { 0x04, 0xF7, 0x14, 0x12, 0xF7 };
+        RtpMidiSession::parseMidiList (seg1.data(), (int) seg1.size(), sx, out);
+        RtpMidiSession::parseMidiList (seg2.data(), (int) seg2.size(), sx, out);
+        check (got.size() == 1 && got[0] == Bytes ({ 0xF0, 0x00, 0x66, 0x14, 0x12, 0xF7 }), "joins a sysex sent in segments");
+    }
+    // two sessions on this computer: one invites the other, then MIDI both ways
+    RtpMidiSession a ("Merge test A"), b ("Surface test B");
+    if (! a.start (21004) || ! b.start (21104)) { check (false, "RTP-MIDI sessions bind their UDP ports"); return; }
+    std::mutex mx;
+    std::vector<Bytes> atA, atB;
+    a.onMidi = [&] (const Bytes& m) { std::lock_guard<std::mutex> g (mx); atA.push_back (m); };
+    b.onMidi = [&] (const Bytes& m) { std::lock_guard<std::mutex> g (mx); atB.push_back (m); };
+    b.invite ("127.0.0.1", a.getPort());
+    for (int i = 0; i < 300 && (a.numConnected() == 0 || b.numConnected() == 0); ++i) juce::Thread::sleep (10);
+    check (a.numConnected() == 1 && b.numConnected() == 1, "a device invites Merge: both ends in session");
+    check (! a.peers().empty() && a.peers()[0].name == "Surface test B", "Merge knows the device by name", a.peers().empty() ? juce::String() : a.peers()[0].name);
+    // a fader move and a button from the "surface"
+    b.send ({ { 0xE0, 0x10, 0x60 }, { 0x90, 0x10, 0x7F } });
+    Bytes lcd { 0xF0, 0x00, 0x00, 0x66, 0x14, 0x12, 0x00 };
+    for (int i = 0; i < 56; ++i) lcd.push_back ((uint8_t) ('A' + i % 26));
+    lcd.push_back (0xF7);
+    a.send ({ lcd, { 0xD0, 0x0C } }); // scribble strip text + a meter, to the surface
+    for (int i = 0; i < 200; ++i) { { std::lock_guard<std::mutex> g (mx); if (atA.size() >= 2 && atB.size() >= 2) break; } juce::Thread::sleep (10); }
+    {
+        std::lock_guard<std::mutex> g (mx);
+        check (atA.size() == 2 && atA[0] == Bytes ({ 0xE0, 0x10, 0x60 }) && atA[1] == Bytes ({ 0x90, 0x10, 0x7F }), "MIDI from the device arrives, in order", juce::String ((int) atA.size()));
+        check (atB.size() == 2 && atB[0] == lcd && atB[1] == Bytes ({ 0xD0, 0x0C }), "MIDI to the device (64-byte sysex) arrives intact", juce::String ((int) atB.size()));
+    }
+    // clock sync keeps the session alive; leaving ends it on both sides
+    juce::Thread::sleep (1700);
+    check (a.numConnected() == 1 && b.numConnected() == 1, "session stays up through clock sync");
+    b.stop();
+    for (int i = 0; i < 100 && a.numConnected() > 0; ++i) juce::Thread::sleep (10);
+    check (a.numConnected() == 0, "the device leaving ends the session");
+    // an invitation nobody answers gives up without hanging
+    a.invite ("127.0.0.1", 21204);
+    check (a.peers().size() == 1 && ! a.peers()[0].connected, "an unanswered invitation is pending, not connected");
+}
+
 void testTruePeak()
 {
     std::cout << "True-peak metering" << std::endl;
@@ -808,6 +863,7 @@ int runSelfTest (const juce::StringArray& args)
     testRouting();
     testLoudnessLong();
     testCrashAttribution();
+    testNetworkMidi();
     testVirtualSoundcheck();
     testSendTaps();
     testStereoChannels();

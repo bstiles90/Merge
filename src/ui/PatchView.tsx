@@ -269,7 +269,7 @@ export function MidiPanel() {
     r.kind === 'main' ? 'Main' : r.kind === 'channel' ? s.channels.find((c) => c.id === r.id)?.name : r.kind === 'bus' ? s.buses.find((c) => c.id === r.id)?.name : s.dcas.find((c) => c.id === r.id)?.name;
   return (
     <div className="panel">
-      <div className="panel-title">MIDI control surfaces</div>
+      <div className="panel-title">Generic MIDI learn</div>
       {!st.available ? (
         <p className="hint">MIDI not available here.</p>
       ) : !st.enabled ? (

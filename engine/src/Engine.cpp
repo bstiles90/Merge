@@ -40,12 +40,20 @@ void VirtualDevice::run()
 Engine::Engine()
 {
     plugins.send = [this] (const juce::var& m) { send (m); };
+    midi.send = [this] (const juce::var& m) { send (m); };
+    midi.net = &netMidi;
+    netMidi.send = [this] (const juce::var& m) {
+        send (m);
+        send (midi.describe()); // its port comes and goes with the session
+    };
+    netMidi.onMidi = [this] (const std::vector<uint8_t>& m) { midi.inject (NetworkMidi::ownPortName, m); };
     plugins.onInstancesChanged = [this] { if (! lastPlan.isVoid()) applyPlan (lastPlan); };
     ws.onMessage = [this] (int id, const juce::String& t) { handleMessage (id, t); };
     ws.onConnect = [this] (int id) {
         std::cout << "[ws] UI client connected" << std::endl;
         send (obj ({ { "type", "hello" }, { "engine", "merge-engine" }, { "version", MERGE_ENGINE_VERSION }, { "crashed", crashedLastRun }, { "crashedPlugin", crashedPlugin } }), id);
         send (deviceInfo(), id);
+        // (MIDI devices are listed when the console asks: midi.list)
         send (obj ({ { "type", "plugins" }, { "list", plugins.describePlugins() }, { "scanning", plugins.isScanning() } }), id);
     };
     settingsFile = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile (MERGE_DATA_FOLDER "/audio-device.xml");
@@ -54,6 +62,8 @@ Engine::Engine()
 Engine::~Engine()
 {
     stopTimer();
+    netMidi.send = nullptr;
+    netMidi.setEnabled (false, {}); // its network thread delivers into `midi`: stop it first
     alive.reset();
     jobs.removeAllJobs (true, 2000);
     mix.stopRecording(); // a recording still running is finished (its files closed) on the way out
@@ -212,6 +222,7 @@ void Engine::handleMessage (int clientId, const juce::String& text)
     }
     // trace: what the console asks for (not the high-rate messages), plus console errors
     if (type == "ui.log") { std::cout << "[ui] " << msg["text"].toString() << std::endl; return; }
+    if (type == "midi.out") { midi.out (msg["port"].toString(), msg["msgs"]); return; } // high rate: no trace
     if (type != "plan" && type != "dock.bounds" && type != "insert.param" && type != "ping" && type != "show.autosave")
         std::cout << "[msg] " << type << (msg["slotId"].isString() ? " " + msg["slotId"].toString() : juce::String()) << std::endl;
     if (type == "plan") applyPlan (msg["plan"]);
@@ -223,6 +234,19 @@ void Engine::handleMessage (int clientId, const juce::String& text)
     else if (type == "plugins.skip") plugins.skipCurrentScan();
     else if (type == "plugins.list") send (obj ({ { "type", "plugins" }, { "list", plugins.describePlugins() }, { "scanning", plugins.isScanning() } }), clientId);
     else if (type == "device.list") send (deviceInfo(), clientId);
+    else if (type == "midi.list") { send (midi.describe(), clientId); send (netMidi.describe(), clientId); }
+    else if (type == "netmidi.set") netMidi.setEnabled ((bool) msg["enabled"], msg["name"].toString());
+    else if (type == "netmidi.connect") netMidi.connect (msg["host"].toString(), (int) msg["port"]);
+    else if (type == "netmidi.disconnect") netMidi.disconnect (msg["address"].toString());
+    else if (type == "midi.use")
+    {
+        auto strings = [] (const juce::var& v) {
+            juce::StringArray a;
+            if (auto* arr = v.getArray()) for (const auto& x : *arr) a.add (x.toString());
+            return a;
+        };
+        midi.use (strings (msg["inputs"]), strings (msg["outputs"]));
+    }
     else if (type == "device.set") setDevice (msg);
     else if (type == "loudness.reset") mix.loudness.reset();
     else if (type.startsWith ("show.") || type == "logic.open" || type == "media.import") handleShowMessage (clientId, type, msg); // file dialogs
@@ -335,6 +359,19 @@ void Engine::handleShowMessage (int clientId, const juce::String& type, const ju
         // channel strip presets: one library file for every show
         const auto f = appData.getChildFile ("strip-presets.json");
         send (obj ({ { "type", "presets" }, { "text", f.existsAsFile() ? juce::var (f.loadFileAsString()) : juce::var() } }), clientId);
+        return;
+    }
+    if (type == "show.surfaces.load")
+    {
+        // control surface setup belongs to this computer (its MIDI ports), not to a show
+        const auto f = appData.getChildFile ("surfaces.json");
+        send (obj ({ { "type", "surfaces" }, { "text", f.existsAsFile() ? juce::var (f.loadFileAsString()) : juce::var() } }), clientId);
+        return;
+    }
+    if (type == "show.surfaces.save")
+    {
+        juce::TemporaryFile tmp (appData.getChildFile ("surfaces.json"));
+        if (tmp.getFile().replaceWithText (msg["text"].toString())) tmp.overwriteTargetFileWithTemporary();
         return;
     }
     if (type == "show.presets.save")
