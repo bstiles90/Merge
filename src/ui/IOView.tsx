@@ -10,15 +10,17 @@ import { createsLoop } from '../core/plan';
 import { useConsole } from '../core/store';
 import type { Bus, BusRole } from '../core/types';
 import { MidiPanel, TalkbackPanel, DevicesPanel } from './PatchView';
+import { SurfacesPanel } from './SurfacesPanel';
 import { NativePanel } from './NativePanel';
 import { useNative } from '../native/bridge';
 import { RoutingGrid } from './RoutingGrid';
 
-type Section = 'routing' | 'buses' | 'devices';
+type Section = 'routing' | 'buses' | 'devices' | 'surfaces';
 const SECTIONS: [Section, string][] = [
   ['routing', 'Routing'],
   ['buses', 'Buses'],
-  ['devices', 'Devices & MIDI'],
+  ['devices', 'Devices'],
+  ['surfaces', 'Control surfaces'],
 ];
 
 /** A colour dot that opens the palette. */
@@ -167,6 +169,15 @@ export function IOView() {
           </div>
           <div className="col">
             <TalkbackPanel />
+          </div>
+        </div>
+      )}
+      {section === 'surfaces' && (
+        <div className="grid2">
+          <div className="col">
+            <SurfacesPanel />
+          </div>
+          <div className="col">
             <MidiPanel />
           </div>
         </div>

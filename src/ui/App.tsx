@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { installHotkeys } from '../control/hotkeys';
+import '../control/surface/surfaces'; // control surfaces start with the console
 import { defaultState } from '../core/defaults';
 import { anySolo } from '../core/mix';
 import { parseShow, serializeShow, stateOnly, useConsole } from '../core/store';

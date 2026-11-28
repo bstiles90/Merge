@@ -10,6 +10,7 @@ import { parseShow, serializeShow, stateOnly, useConsole } from '../core/store';
 import { importLogic } from '../core/logicImport';
 import { crashNotice, setSlotOffline, type CrashedPlugin } from '../core/pluginOff';
 import { loadPresets, setPresetStorage } from '../core/stripPresets';
+import { attachNative, nativeDevices, nativeNetStatus, receiveMidi, receiveSurfaceSettings, setSurfaceSaver } from '../control/surface/io';
 import { assignMultitrack, takesToClips, type AudioFileInfo } from '../core/multitrack';
 import { services } from '../core/services';
 import { addPeaks, getMedia } from '../audio/media';
@@ -444,6 +445,18 @@ function onMessage(m: any) {
     case 'presets':
       loadPresets(m.text);
       break;
+    case 'surfaces':
+      receiveSurfaceSettings(m.text ?? null);
+      break;
+    case 'midi.devices':
+      nativeDevices(m);
+      break;
+    case 'midi.in':
+      receiveMidi(m.port, m.msgs);
+      break;
+    case 'netmidi':
+      nativeNetStatus(m);
+      break;
     case 'record.done': {
       const st = useConsole.getState();
       if (m.error) {
@@ -574,7 +587,11 @@ export function connectNative(url = useNative.getState().url): Promise<void> {
         // strip presets live in the app's library file (the web view's storage isn't kept reliably)
         setPresetStorage((text) => sendNative({ type: 'show.presets.save', text }));
         sendNative({ type: 'show.presets.load' });
+        // control surfaces belong to this computer: their setup lives with the engine too
+        setSurfaceSaver((text) => sendNative({ type: 'show.surfaces.save', text }));
+        sendNative({ type: 'show.surfaces.load' });
       }
+      attachNative(sendNative); // MIDI for surfaces goes through the engine
       lastPlanJson = '';
       schedulePlan();
       engineState.clear();
@@ -630,6 +647,7 @@ export function connectNative(url = useNative.getState().url): Promise<void> {
       unsubscribe?.();
       unsubscribe = null;
       meters = new Map();
+      attachNative(null);
       setNativePlugins([]);
       useNative.setState((st) => ({ status: st.status === 'error' ? 'error' : 'off', inserts: {} }));
     };
