@@ -53,13 +53,19 @@ juce_add_gui_app(MergeEngine
     com.apple.security.cs.allow-jit
     com.apple.security.cs.allow-unsigned-executable-memory
     com.apple.security.device.audio-input
-  APP_SANDBOX_ENABLED FALSE)
+  APP_SANDBOX_ENABLED FALSE
+  # network MIDI (RTP-MIDI control surfaces): macOS asks before an app uses the local network
+  PLIST_TO_MERGE "<plist><dict><key>NSLocalNetworkUsageDescription</key><string>Merge connects to network MIDI control surfaces (RTP-MIDI / Bonjour).</string><key>NSBonjourServices</key><array><string>_apple-midi._udp</string></array></dict></plist>")
 
 target_sources(MergeEngine PRIVATE
   src/Main.cpp
   src/Engine.cpp
   src/Mixer.cpp
   src/CrashGuard.cpp
+  src/MidiPorts.cpp
+  src/NetworkMidi.cpp
+  src/RtpMidi.cpp
+  src/BonjourWin.cpp
   src/Multitrack.cpp
   src/Plan.cpp
   src/PluginHost.cpp
@@ -68,7 +74,7 @@ target_sources(MergeEngine PRIVATE
   src/TruePeak.cpp
   src/ConsoleWindow.cpp)
 if(APPLE)
-  target_sources(MergeEngine PRIVATE src/MacSupport.mm)
+  target_sources(MergeEngine PRIVATE src/MacSupport.mm src/NetworkMidiMac.mm)
 endif()
 
 target_compile_definitions(MergeEngine PRIVATE
