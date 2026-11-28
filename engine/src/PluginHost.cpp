@@ -1,9 +1,30 @@
 #include "Edition.h"
 #include "PluginHost.h"
 #include <iostream>
+#if ! JUCE_WINDOWS
+ #include <sys/resource.h>
+#endif
 
 namespace merge
 {
+
+/** ", peak memory 1234 MB": with the plugin loading lines, shows whether a big show runs the Mac out
+    of memory (macOS then closes the app without a crash report). */
+static juce::String peakMemoryText()
+{
+   #if JUCE_MAC || JUCE_LINUX
+    rusage u {};
+    if (getrusage (RUSAGE_SELF, &u) != 0) return {};
+   #if JUCE_MAC
+    const double mb = (double) u.ru_maxrss / (1024.0 * 1024.0); // bytes on macOS
+   #else
+    const double mb = (double) u.ru_maxrss / 1024.0;            // kilobytes on Linux
+   #endif
+    return ", peak memory " + juce::String (juce::roundToInt (mb)) + " MB";
+   #else
+    return {};
+   #endif
+}
 
 // ======================================================================= HostedInsert
 HostedInsert::HostedInsert (std::unique_ptr<juce::AudioPluginInstance> inst, int stripCh, double sr, int block)
@@ -624,7 +645,7 @@ void PluginHost::pumpLoadQueue()
         const auto pluginId = it->second.pluginId, strip = it->second.strip;
         const int stripChannels = it->second.channels;
         const auto gen = it->second.generation;
-        std::cout << "[insert] loading " << desc->name << " (" << slotId << ") " << (loadDone + 1) << "/" << loadTotal << std::endl;
+        std::cout << "[insert] loading " << desc->name << " (" << slotId << ") " << (loadDone + 1) << "/" << loadTotal << peakMemoryText() << std::endl;
         send (obj ({ { "type", "plugins.progress" }, { "done", loadDone }, { "total", loadTotal }, { "name", desc->name }, { "strip", strip } }));
         // until it's ready, a crash on the message thread is blamed on this plugin
         loadTag.set ("load", slotId, desc->name);
