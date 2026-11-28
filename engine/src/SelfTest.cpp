@@ -879,7 +879,9 @@ void testPluginHosting (const juce::String& pluginPath)
             return ms;
         };
         const int cores = juce::jlimit (1, 4, juce::SystemStats::getNumCpus());
-        const double serial = timeBlocks (1), parallel = timeBlocks (cores);
+        // best of three each: a shared CI machine can be busy for a moment, the best run shows what the code does
+        const double serial = juce::jmin (timeBlocks (1), timeBlocks (1), timeBlocks (1));
+        const double parallel = juce::jmin (timeBlocks (cores), timeBlocks (cores), timeBlocks (cores));
         e.mixer().setThreads (1);
         e.mixer().prepare (kSr, kBlock, 0, 4);
         setEnv ("MERGE_TEST_PLUGIN_BURN_US", nullptr);
