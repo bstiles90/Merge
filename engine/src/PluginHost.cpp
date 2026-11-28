@@ -41,6 +41,19 @@ static bool runsUnderRosetta (const juce::PluginDescription& d)
    #endif
 }
 
+/** Logs a message-thread step that took long enough to be felt as a freeze (finds UI stalls). */
+struct SlowStep
+{
+    explicit SlowStep (const char* what) : label (what), t0 (juce::Time::getMillisecondCounterHiRes()) {}
+    ~SlowStep()
+    {
+        const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        if (ms > 150) std::cout << "[slow] " << label << " took " << juce::roundToInt (ms) << " ms" << std::endl;
+    }
+    const char* label;
+    double t0;
+};
+
 // ======================================================================= HostedInsert
 HostedInsert::HostedInsert (std::unique_ptr<juce::AudioPluginInstance> inst, int stripCh, double sr, int block)
     : instance (std::move (inst)), stripChannels (stripCh)
@@ -435,6 +448,7 @@ void PluginHost::startNextScanJob()
         scanActive = false;
         scanQueue.clear();
         scanIndex = 0;
+        const SlowStep slow ("scan: finish (save + send list)");
         saveList();
         std::cout << "[scan] finished: " << known.getNumTypes() << " plugin(s) known"
                   << (scanProblems.isEmpty() ? juce::String() : ", skipped: " + scanProblems.joinIntoString (", ")) << std::endl;
@@ -444,6 +458,7 @@ void PluginHost::startNextScanJob()
         return;
     }
     const auto& job = scanQueue[scanIndex];
+    const SlowStep slow ("scan: start helper");
     scanOut = juce::File::createTempFile (".xml");
     juce::StringArray args { juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName(),
                              "--scan-one", job.format, job.id, scanOut.getFullPathName() };
@@ -465,6 +480,7 @@ void PluginHost::startNextScanJob()
 /** Called when the helper exits (or is stopped): collect what it found and move on. */
 void PluginHost::finishScanJob (bool timedOut)
 {
+    const SlowStep slow ("scan: collect helper result");
     const auto job = scanQueue[scanIndex];
     const auto name = juce::File::createFileWithoutCheckingPath (job.id).getFileName().isNotEmpty()
                           ? juce::File::createFileWithoutCheckingPath (job.id).getFileName() : job.id;
@@ -499,7 +515,7 @@ void PluginHost::scanStep()
     if (! scanChild->isRunning()) { finishScanJob (false); return; }
     if (scanSkipRequested || now - scanStartedMs > (juce::uint32) scanTimeoutMs())
     {
-        scanChild->kill();
+        { const SlowStep slow ("scan: stop helper"); scanChild->kill(); }
         finishScanJob (true);
         return;
     }
@@ -897,7 +913,7 @@ void PluginHost::timerCallback()
         send (obj ({ { "type", "insert.docked" }, { "slotId", dockedSlot }, { "name", dockedEditor->getAudioProcessor()->getName() },
                      { "width", lastDockSize.getWidth() }, { "height", lastDockSize.getHeight() } }));
     }
-    if (scanActive) scanStep();
+    if (scanActive) { const SlowStep slow ("scan: step"); scanStep(); }
     ++ticks;
     for (auto& [id, slot] : slots)
     {
