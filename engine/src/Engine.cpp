@@ -37,8 +37,23 @@ void VirtualDevice::run()
     }
 }
 
+/** How many threads process channel strips. Merge Intelligence Beta: several (the plugin racks of a
+    big show need more than one core); Merge: one, as before, until multi-core has been through a
+    rehearsal. MERGE_THREADS overrides either (1 = single thread). */
+static int channelThreads()
+{
+    const auto env = juce::SystemStats::getEnvironmentVariable ("MERGE_THREADS", {});
+    if (env.isNotEmpty()) return juce::jlimit (1, 16, env.getIntValue());
+   #if MERGE_INTELLIGENCE
+    return juce::jlimit (1, 8, juce::SystemStats::getNumPhysicalCpus() - 2);
+   #else
+    return 1;
+   #endif
+}
+
 Engine::Engine()
 {
+    mix.setThreads (channelThreads());
     plugins.send = [this] (const juce::var& m) { send (m); };
     midi.send = [this] (const juce::var& m) { send (m); };
     midi.net = &netMidi;
@@ -119,7 +134,8 @@ void Engine::startVirtual()
 
 juce::String Engine::statusText() const
 {
-    juce::String s = "ws://127.0.0.1:" + juce::String (ws.getPort()) + "  ·  " + juce::String (ws.numClients()) + " UI client(s)\n";
+    juce::String s = "ws://127.0.0.1:" + juce::String (ws.getPort()) + "  ·  " + juce::String (ws.numClients()) + " UI client(s)  ·  "
+                     + juce::String (mix.getThreads()) + " mix thread(s)\n";
     if (auto* d = devices.getCurrentAudioDevice())
         s << d->getTypeName() << ": " << d->getName() << "  ·  " << (int) d->getCurrentSampleRate() << " Hz / " << d->getCurrentBufferSizeSamples() << " samples";
     else
@@ -131,6 +147,7 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
 {
     virtualDevice.reset();
     perfSampleRate = d->getCurrentSampleRate();
+    mix.setWorkgroup (d->getWorkgroup()); // macOS: worker threads join the device's audio workgroup
     perfLastXruns = -1;
     mix.prepare (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(),
                  d->getActiveInputChannels().countNumberOfSetBits(), d->getActiveOutputChannels().countNumberOfSetBits());
@@ -169,9 +186,9 @@ void Engine::reportPerformance()
     if (playing || overruns || disk || xruns)
         std::cout << "[perf] load " << juce::roundToInt (avg * 100) << "% avg, " << juce::roundToInt (peak * 100) << "% peak; "
                   << overruns << " late block(s), " << disk << " disk miss(es), " << xruns << " device dropout(s)"
-                  << (playing ? " (playing)" : "") << std::endl;
+                  << ", " << mix.getThreads() << " thread(s)" << (playing ? " (playing)" : "") << std::endl;
     send (obj ({ { "type", "perf" }, { "load", round3 (avg) }, { "peak", round3 (peak) }, { "late", overruns },
-                 { "disk", disk }, { "xruns", xruns }, { "playing", playing } }));
+                 { "disk", disk }, { "xruns", xruns }, { "playing", playing }, { "threads", mix.getThreads() } }));
 }
 
 void Engine::changeListenerCallback (juce::ChangeBroadcaster*)

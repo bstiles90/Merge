@@ -1,4 +1,5 @@
 #include "Mixer.h"
+#include <thread>
 
 namespace merge
 {
@@ -88,11 +89,118 @@ void LoudnessMeter::finishBlock() noexcept
 }
 
 // ======================================================================= Mixer
+// ======================================================================= worker pool
+// Channel strips are independent until they are summed, so their racks can run on several cores.
+// Per block the audio thread hands out channel indices through an atomic counter, works through
+// them itself as well, and waits (briefly) until every strip is done. Workers sleep on an event
+// between blocks and join the audio device's workgroup (macOS) so they're scheduled like the
+// audio thread.
+class Mixer::Pool
+{
+public:
+    Pool (int workers, double sampleRate, int block)
+    {
+        for (int i = 0; i < workers; ++i)
+        {
+            auto w = std::make_unique<Worker> (*this, i + 1);
+            if (! w->startRealtimeThread (juce::Thread::RealtimeOptions {}.withPriority (10).withApproximateAudioProcessingTime (block, sampleRate)))
+                w->startThread (juce::Thread::Priority::highest);
+            list.push_back (std::move (w));
+        }
+    }
+    ~Pool()
+    {
+        for (auto& w : list) w->signalThreadShouldExit();
+        for (auto& w : list) w->go.signal();
+        for (auto& w : list) w->stopThread (2000);
+    }
+    int numWorkers() const noexcept { return (int) list.size(); }
+
+    void setWorkgroup (const juce::AudioWorkgroup& wg)
+    {
+        const juce::SpinLock::ScopedLockType l (wgLock);
+        workgroup = wg;
+        ++wgGeneration;
+    }
+
+    /** Audio thread: run fn (ctx, item, thread) for items 0..count-1 on this thread and the workers. */
+    void run (int count, void (*fn) (void*, int, int), void* ctx) noexcept
+    {
+        job = fn;
+        jobCtx = ctx;
+        total.store (count, std::memory_order_relaxed);
+        done.store (0, std::memory_order_relaxed);
+        next.store (0, std::memory_order_release); // workers can't take an item before this
+        for (auto& w : list) w->go.signal();
+        work (0);
+        while (done.load (std::memory_order_acquire) < count)
+            std::this_thread::yield();
+    }
+
+private:
+    struct Worker : juce::Thread
+    {
+        Worker (Pool& p, int i) : juce::Thread ("Merge mix " + juce::String (i)), pool (p), id (i) {}
+        void run() override
+        {
+            juce::ScopedNoDenormals noDenormals;
+            juce::WorkgroupToken token;
+            int joined = -1;
+            while (! threadShouldExit())
+            {
+                go.wait (-1);
+                if (threadShouldExit()) break;
+                if (const int g = pool.wgGeneration.load(); g != joined)
+                {
+                    juce::AudioWorkgroup wg;
+                    {
+                        const juce::SpinLock::ScopedLockType l (pool.wgLock);
+                        wg = pool.workgroup;
+                    }
+                    if (wg) wg.join (token); else token.reset();
+                    joined = g;
+                }
+                pool.work (id);
+            }
+        }
+        Pool& pool;
+        const int id;
+        juce::WaitableEvent go;
+    };
+
+    void work (int thread) noexcept
+    {
+        int i;
+        while ((i = next.fetch_add (1, std::memory_order_acq_rel)) < total.load (std::memory_order_relaxed))
+        {
+            job (jobCtx, i, thread);
+            done.fetch_add (1, std::memory_order_acq_rel);
+        }
+    }
+
+    std::vector<std::unique_ptr<Worker>> list;
+    std::atomic<int> next { 1 << 30 }, total { 0 }, done { 0 };
+    void (*job) (void*, int, int) = nullptr;
+    void* jobCtx = nullptr;
+    juce::SpinLock wgLock;
+    juce::AudioWorkgroup workgroup;
+    std::atomic<int> wgGeneration { 0 };
+};
+
 Mixer::Mixer() = default;
+
+int Mixer::getThreads() const noexcept { return 1 + (pool ? pool->numWorkers() : 0); }
+
+void Mixer::setWorkgroup (const juce::AudioWorkgroup& wg)
+{
+    deviceWorkgroup = wg;
+    if (pool) pool->setWorkgroup (wg);
+}
 
 Mixer::~Mixer()
 {
     running = false;
+    pool.reset();
     delete current.exchange (nullptr);
     for (auto& r : retired) delete r.first;
 }
@@ -121,13 +229,24 @@ void Mixer::prepare (double sr, int block, int, int)
     for (auto& d : mainDirectPdc) d.prepare (16384);
     for (auto& d : mainDelay) d.prepare ((int) (2 * sr) + 1); // lip-sync up to 2 s
     chanBuf.setSize (kNumChannels * 2, maxBlock);
-    tapBuf.setSize (kMaxInserts * 2, maxBlock);
+    tapBuf.setSize (kNumChannels * 2 * kMaxInserts, maxBlock);
     busBuf.setSize (kNumBuses * 2, maxBlock);
     busFeed.setSize (kNumBuses * 2, maxBlock);
     busPre.setSize (2, maxBlock);
-    playBuf.setSize (2, maxBlock);
-    readBuf.setSize (2, maxBlock * 4 + 8); // playback up to 4x the device rate (e.g. 192k files at 48k)
-    rawBuf.setSize (2, maxBlock);
+    // threads for the channel strips (the audio thread + workers), each with its own scratch
+    pool.reset();
+    if (wantedThreads > 1)
+    {
+        pool = std::make_unique<Pool> (wantedThreads - 1, sr, maxBlock);
+        pool->setWorkgroup (deviceWorkgroup);
+    }
+    scratch.resize ((size_t) wantedThreads);
+    for (auto& sc : scratch)
+    {
+        sc.play.setSize (2, maxBlock);
+        sc.read.setSize (2, maxBlock * 4 + 8); // playback up to 4x the device rate (e.g. 192k files at 48k)
+        sc.raw.setSize (2, maxBlock);
+    }
     mainFromBuses.setSize (2, maxBlock);
     mainBuf.setSize (2, maxBlock);
     cueBuf.setSize (2, maxBlock);
@@ -141,6 +260,7 @@ void Mixer::prepare (double sr, int block, int, int)
 void Mixer::release()
 {
     running = false;
+    pool.reset();
     collectGarbage();
 }
 
@@ -245,11 +365,6 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
             }
         }
         if (rec != nullptr && rec->startSample < 0) rec->startSample = pos; // stamped by the first block it takes
-        float* raw[2] = { rawBuf.getWritePointer (0), rawBuf.getWritePointer (1) };
-        auto recordChannel = [rec, &raw, n] (int c) noexcept {
-            if (rec == nullptr || c >= (int) rec->channel.size() || ! rec->channel[(size_t) c]) return;
-            if (! rec->channel[(size_t) c]->write (raw, n)) rec->overrun.store (true, std::memory_order_relaxed);
-        };
 
         // plugin delay compensation: delay every channel up to the slowest one
         int chanLat[kNumChannels] {};
@@ -294,103 +409,33 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
         float* cueR = cueBuf.getWritePointer (1);
 
         // ------------------------------------------------------------ channels
+        // phase 1 (any thread): each strip's source, gain, delay, plugin rack, delay compensation
+        block.plan = plan;
+        block.in = inPtrs;
+        block.numIn = ni;
+        block.n = n;
+        block.maxLat = maxLat;
+        block.pos = pos;
+        block.rolling = rolling;
+        block.rec = rec;
+        block.chanLat = chanLat;
+        if (pool)
+            pool->run (kNumChannels, [] (void* self, int c, int thread) {
+                auto& m = *static_cast<Mixer*> (self);
+                m.processChannelStrip (c, m.scratch[(size_t) thread]);
+            }, this);
+        else
+            for (int c = 0; c < kNumChannels; ++c) processChannelStrip (c, scratch[0]);
+
+        // phase 2 (audio thread, channel order as always): sum the strips into Main LR, cue and buses
         for (int c = 0; c < kNumChannels; ++c)
         {
+            if (! stripActive[(size_t) c]) continue;
             auto& st = ch[(size_t) c];
             const auto& cp = plan->channels[(size_t) c];
-            const float panAngle = (cp.pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
-            st.post.set (cp.post);
-            st.main.set (cp.mainGain);
-            // mono: equal-power pan; stereo: balance (unity at centre, the far side turns down)
-            st.panL.set (cp.stereo ? juce::jmin (1.0f, 1.0f - cp.pan) : std::cos (panAngle));
-            st.panR.set (cp.stereo ? juce::jmin (1.0f, 1.0f + cp.pan) : std::sin (panAngle));
-            st.cue.set (cp.cue);
-            for (int b = 0; b < kNumBuses; ++b) st.sends[(size_t) b].set (cp.sendGain[(size_t) b]);
-
-            if (cp.source == ChannelPlan::Source::none && ! cp.playback && cp.inserts.empty())
-            {
-                meters[(size_t) c].raise (0, 0);
-                if (rec != nullptr)
-                {
-                    // an armed channel with nothing patched still records silence (tracks stay aligned)
-                    juce::FloatVectorOperations::clear (raw[0], n);
-                    juce::FloatVectorOperations::clear (raw[1], n);
-                    recordChannel (c);
-                }
-                continue; // nothing patched: skip DSP
-            }
-
             const bool stereo = cp.stereo;
-            const int nch = stereo ? 2 : 1;
-            float* xs[2] = { chanBuf.getWritePointer (c * 2), chanBuf.getWritePointer (c * 2 + 1) };
-            const int delaySamples = (int) (cp.delayMs * 0.001 * sampleRate);
             const uint32_t taps = cp.tapMask;
-            auto tapPtr = [this] (int side, int slot) { return tapBuf.getWritePointer (side * kMaxInserts + slot); };
-            float* tapIn[2] = { (taps & 1u) ? tapPtr (0, 0) : nullptr, (taps & 1u) && stereo ? tapPtr (1, 0) : nullptr };
-            const bool inR = stereo && cp.source == ChannelPlan::Source::input && ! cp.playback;
-            // playback (virtual soundcheck): the channel's clips replace its source while the transport runs
-            const bool play = cp.playback;
-            float* pb[2] = { playBuf.getWritePointer (0), playBuf.getWritePointer (1) };
-            if (play)
-            {
-                if (rolling && ! cp.clips.empty()) readClips (cp, pb, n, pos);
-                else { juce::FloatVectorOperations::clear (pb[0], n); juce::FloatVectorOperations::clear (pb[1], n); }
-            }
-            const bool rec1 = rec != nullptr && c < (int) rec->channel.size() && rec->channel[(size_t) c] != nullptr;
-            // Channels have no built-in processing: input gain/polarity and delay, then the plugin rack.
-            for (int i = 0; i < n; ++i)
-            {
-                // the source before gain: what a recording captures, and what playback replaces
-                const float src = play ? pb[0][i] : sourceSample (st, cp, inPtrs, ni, i);
-                float srcR = src; // test sources: the same signal on both sides
-                if (play) srcR = stereo ? pb[1][i] : src;
-                else if (inR) srcR = cp.inputChannelR >= 0 && cp.inputChannelR < ni && inPtrs[cp.inputChannelR] ? inPtrs[cp.inputChannelR][i] : 0.0f;
-                if (rec1) { raw[0][i] = src; raw[1][i] = srcR; }
-                float smp = src * cp.gain;
-                float smpR = srcR * cp.gain;
-                if (tapIn[0]) tapIn[0][i] = smp; // INPUT tap: gain only
-                if (tapIn[1]) tapIn[1][i] = smpR;
-                if (delaySamples > 0)
-                {
-                    smp = st.delay[0].run (smp, delaySamples);
-                    if (stereo) smpR = st.delay[1].run (smpR, delaySamples);
-                }
-                xs[0][i] = smp;
-                if (stereo) xs[1][i] = smpR;
-            }
-            if (rec1) recordChannel (c);
-            // the rack, capturing mid-rack PRE taps (after k plugins) on the way
-            int latSoFar = 0;
-            int tapLat[kMaxInserts] {};
-            for (int slot = 0; slot < (int) cp.inserts.size(); ++slot)
-            {
-                if (slot > 0 && slot < kMaxInserts && (taps & (1u << slot)))
-                {
-                    for (int sd = 0; sd < nch; ++sd) juce::FloatVectorOperations::copy (tapPtr (sd, slot), xs[sd], n);
-                    tapLat[slot] = latSoFar;
-                }
-                if (auto& r = cp.inserts[(size_t) slot]; r.insert)
-                {
-                    r.insert->process (xs, nch, n);
-                    latSoFar += r.insert->getLatency();
-                }
-            }
-            const int comp = maxLat - chanLat[c];
-            if (comp > 0)
-                for (int sd = 0; sd < nch; ++sd)
-                    for (int i = 0; i < n; ++i) xs[sd][i] = st.pdc[(size_t) sd].run (xs[sd][i], comp);
-            // earlier taps get the rest of the delay, so every tap stays in time with everything else
-            for (int slot = 0; slot < kMaxInserts; ++slot)
-            {
-                if (! (taps & (1u << slot))) continue;
-                const int tc = juce::jlimit (0, 16000, maxLat - tapLat[slot]);
-                if (tc > 0)
-                    for (int sd = 0; sd < nch; ++sd)
-                    {
-                        float* t = tapPtr (sd, slot);
-                        for (int i = 0; i < n; ++i) t[i] = st.tapPdc[(size_t) sd][(size_t) slot].run (t[i], tc);
-                    }
-            }
+            float* xs[2] = { chanBuf.getWritePointer (c * 2), chanBuf.getWritePointer (c * 2 + 1) };
 
             // only the sends that are on (or still fading out): 64 buses, most unused per channel
             int active[kNumBuses];
@@ -409,13 +454,12 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                     for (int sd = 0; sd < 2; ++sd)
                     {
                         const int side = stereo ? sd : 0;
-                        src[numActive][sd] = kk >= 0 ? tapBuf.getReadPointer (side * kMaxInserts + kk) : xs[side];
+                        src[numActive][sd] = kk >= 0 ? tapBuf.getReadPointer ((c * 2 + side) * kMaxInserts + kk) : xs[side];
                     }
                     active[numActive++] = b;
                 }
                 else sm.cur = 0.0f;
             }
-
             float peakL = 0, peakR = 0;
             constexpr float sqrt2 = juce::MathConstants<float>::sqrt2;
             const float* xl = xs[0];
@@ -643,7 +687,121 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
     blocksDone.fetch_add (1, std::memory_order_release);
 }
 
-void Mixer::readClips (const ChannelPlan& cp, float* const* dst, int n, juce::int64 pos) noexcept
+void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
+{
+    const auto& bk = block;
+    MixPlan* plan = bk.plan;
+    const float* const* inPtrs = bk.in;
+    const int ni = bk.numIn, n = bk.n, maxLat = bk.maxLat;
+    const juce::int64 pos = bk.pos;
+    const bool rolling = bk.rolling;
+    RecordSession* rec = bk.rec;
+    const int* chanLat = bk.chanLat;
+    float* raw[2] = { sc.raw.getWritePointer (0), sc.raw.getWritePointer (1) };
+    auto recordChannel = [rec, &raw, n] (int ch) noexcept {
+        if (rec == nullptr || ch >= (int) rec->channel.size() || ! rec->channel[(size_t) ch]) return;
+        if (! rec->channel[(size_t) ch]->write (raw, n)) rec->overrun.store (true, std::memory_order_relaxed);
+    };
+    auto& st = ch[(size_t) c];
+    const auto& cp = plan->channels[(size_t) c];
+    const float panAngle = (cp.pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+    st.post.set (cp.post);
+    st.main.set (cp.mainGain);
+    // mono: equal-power pan; stereo: balance (unity at centre, the far side turns down)
+    st.panL.set (cp.stereo ? juce::jmin (1.0f, 1.0f - cp.pan) : std::cos (panAngle));
+    st.panR.set (cp.stereo ? juce::jmin (1.0f, 1.0f + cp.pan) : std::sin (panAngle));
+    st.cue.set (cp.cue);
+    for (int b = 0; b < kNumBuses; ++b) st.sends[(size_t) b].set (cp.sendGain[(size_t) b]);
+
+    if (cp.source == ChannelPlan::Source::none && ! cp.playback && cp.inserts.empty())
+    {
+        meters[(size_t) c].raise (0, 0);
+        if (rec != nullptr)
+        {
+            // an armed channel with nothing patched still records silence (tracks stay aligned)
+            juce::FloatVectorOperations::clear (raw[0], n);
+            juce::FloatVectorOperations::clear (raw[1], n);
+            recordChannel (c);
+        }
+        stripActive[(size_t) c] = false;
+        return; // nothing patched: skip DSP
+    }
+
+    const bool stereo = cp.stereo;
+    const int nch = stereo ? 2 : 1;
+    float* xs[2] = { chanBuf.getWritePointer (c * 2), chanBuf.getWritePointer (c * 2 + 1) };
+    const int delaySamples = (int) (cp.delayMs * 0.001 * sampleRate);
+    const uint32_t taps = cp.tapMask;
+    auto tapPtr = [this, c] (int side, int slot) { return tapBuf.getWritePointer ((c * 2 + side) * kMaxInserts + slot); };
+    float* tapIn[2] = { (taps & 1u) ? tapPtr (0, 0) : nullptr, (taps & 1u) && stereo ? tapPtr (1, 0) : nullptr };
+    const bool inR = stereo && cp.source == ChannelPlan::Source::input && ! cp.playback;
+    // playback (virtual soundcheck): the channel's clips replace its source while the transport runs
+    const bool play = cp.playback;
+    float* pb[2] = { sc.play.getWritePointer (0), sc.play.getWritePointer (1) };
+    if (play)
+    {
+        if (rolling && ! cp.clips.empty()) readClips (cp, pb, n, pos, sc.read);
+        else { juce::FloatVectorOperations::clear (pb[0], n); juce::FloatVectorOperations::clear (pb[1], n); }
+    }
+    const bool rec1 = rec != nullptr && c < (int) rec->channel.size() && rec->channel[(size_t) c] != nullptr;
+    // Channels have no built-in processing: input gain/polarity and delay, then the plugin rack.
+    for (int i = 0; i < n; ++i)
+    {
+        // the source before gain: what a recording captures, and what playback replaces
+        const float src = play ? pb[0][i] : sourceSample (st, cp, inPtrs, ni, i);
+        float srcR = src; // test sources: the same signal on both sides
+        if (play) srcR = stereo ? pb[1][i] : src;
+        else if (inR) srcR = cp.inputChannelR >= 0 && cp.inputChannelR < ni && inPtrs[cp.inputChannelR] ? inPtrs[cp.inputChannelR][i] : 0.0f;
+        if (rec1) { raw[0][i] = src; raw[1][i] = srcR; }
+        float smp = src * cp.gain;
+        float smpR = srcR * cp.gain;
+        if (tapIn[0]) tapIn[0][i] = smp; // INPUT tap: gain only
+        if (tapIn[1]) tapIn[1][i] = smpR;
+        if (delaySamples > 0)
+        {
+            smp = st.delay[0].run (smp, delaySamples);
+            if (stereo) smpR = st.delay[1].run (smpR, delaySamples);
+        }
+        xs[0][i] = smp;
+        if (stereo) xs[1][i] = smpR;
+    }
+    if (rec1) recordChannel (c);
+    // the rack, capturing mid-rack PRE taps (after k plugins) on the way
+    int latSoFar = 0;
+    int tapLat[kMaxInserts] {};
+    for (int slot = 0; slot < (int) cp.inserts.size(); ++slot)
+    {
+        if (slot > 0 && slot < kMaxInserts && (taps & (1u << slot)))
+        {
+            for (int sd = 0; sd < nch; ++sd) juce::FloatVectorOperations::copy (tapPtr (sd, slot), xs[sd], n);
+            tapLat[slot] = latSoFar;
+        }
+        if (auto& r = cp.inserts[(size_t) slot]; r.insert)
+        {
+            r.insert->process (xs, nch, n);
+            latSoFar += r.insert->getLatency();
+        }
+    }
+    const int comp = maxLat - chanLat[c];
+    if (comp > 0)
+        for (int sd = 0; sd < nch; ++sd)
+            for (int i = 0; i < n; ++i) xs[sd][i] = st.pdc[(size_t) sd].run (xs[sd][i], comp);
+    // earlier taps get the rest of the delay, so every tap stays in time with everything else
+    for (int slot = 0; slot < kMaxInserts; ++slot)
+    {
+        if (! (taps & (1u << slot))) continue;
+        const int tc = juce::jlimit (0, 16000, maxLat - tapLat[slot]);
+        if (tc > 0)
+            for (int sd = 0; sd < nch; ++sd)
+            {
+                float* t = tapPtr (sd, slot);
+                for (int i = 0; i < n; ++i) t[i] = st.tapPdc[(size_t) sd][(size_t) slot].run (t[i], tc);
+            }
+    }
+    stripActive[(size_t) c] = true;
+}
+
+void Mixer::readClips (const ChannelPlan& cp, float* const* dst, int n, juce::int64 pos, juce::AudioBuffer<float>& readBuf) noexcept
 {
     juce::FloatVectorOperations::clear (dst[0], n);
     juce::FloatVectorOperations::clear (dst[1], n);

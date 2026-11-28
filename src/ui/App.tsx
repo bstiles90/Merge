@@ -109,7 +109,7 @@ function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
                 <div className="show-menu-info" title="Measured every second. Load: time the engine needs for each audio block, against the time it has (over 100% = a dropout). Disk: tracks whose audio wasn't read from disk in time.">
                   <div className="menu-label">Performance (last second)</div>
                   <div>
-                    Load {Math.round(native.perf.load * 100)}% · peak <b style={native.perf.peak > 1 ? { color: 'var(--mute, #e5484d)' } : undefined}>{Math.round(native.perf.peak * 100)}%</b>
+                    {native.perf.threads ? `${native.perf.threads} core${native.perf.threads === 1 ? '' : 's'} · ` : ''}Load {Math.round(native.perf.load * 100)}% · peak <b style={native.perf.peak > 1 ? { color: 'var(--mute, #e5484d)' } : undefined}>{Math.round(native.perf.peak * 100)}%</b>
                   </div>
                   <div className={native.perf.late || native.perf.disk || native.perf.xruns ? '' : 'hint'}>
                     Dropouts: {native.perf.late} late · {native.perf.disk} disk · {native.perf.xruns} device

@@ -143,6 +143,48 @@ void testBigMessages()
     check ((int) reply["t"] == 99, "a big message from the console is reassembled and handled");
 }
 
+/** Channel strips on several threads must give exactly the output of one thread. */
+void testParallelStrips()
+{
+    std::cout << "Multi-core channel processing" << std::endl;
+    juce::String chans;
+    for (int i = 0; i < 32; ++i)
+    {
+        const bool on = i < 24;
+        const juce::String sends = i % 3 == 0 ? R"([{"bus":"bus1","gain":0.5,"tap":"input"},{"bus":"bus2","gain":0.3,"pre":true}])"
+                                 : i % 3 == 1 ? R"([{"bus":"bus2","gain":0.7,"tap":"post"}])" : "[]";
+        chans << (i ? "," : "") << "{\"src\":{\"kind\":\"" << (on ? "tone" : "none") << "\",\"freq\":" << (220 + 37 * i) << "},"
+              << "\"gain\":" << (0.3 + 0.02 * i) << ",\"delayMs\":" << (i % 4) << ",\"inserts\":[],"
+              << "\"pan\":" << (-1.0 + i / 12.0) << ",\"post\":0.8,\"main\":1,\"sends\":" << sends << ",\"cue\":0}";
+    }
+    juce::String buses;
+    for (int b = 1; b <= 8; ++b) buses << (b > 1 ? "," : "") << "{\"id\":\"bus" << b << "\",\"out\":1,\"inserts\":[]}";
+    const auto json = juce::JSON::parse ("{\"channels\":[" + chans + "],\"buses\":[" + buses + "],\"main\":{\"out\":1,\"inserts\":[]},"
+                                         "\"monitor\":{\"source\":\"main\",\"gain\":1},"
+                                         "\"outputs\":[{\"src\":\"main\",\"side\":0},{\"src\":\"main\",\"side\":1},{\"src\":\"bus1\",\"side\":0},{\"src\":\"bus2\",\"side\":0}]}");
+    Mixer one, many;
+    many.setThreads (4);
+    one.prepare (kSr, kBlock, 0, 4);
+    many.prepare (kSr, kBlock, 0, 4);
+    one.setPlan (parsePlan (json, kSr, nullptr, nullptr));
+    many.setPlan (parsePlan (json, kSr, nullptr, nullptr));
+    juce::AudioBuffer<float> a (4, kBlock), b (4, kBlock);
+    bool same = true;
+    float level = 0;
+    for (int blk = 0; blk < 400; ++blk)
+    {
+        one.process (nullptr, 0, a.getArrayOfWritePointers(), 4, kBlock);
+        many.process (nullptr, 0, b.getArrayOfWritePointers(), 4, kBlock);
+        for (int o = 0; o < 4; ++o)
+        {
+            level = juce::jmax (level, a.getMagnitude (o, 0, kBlock));
+            if (std::memcmp (a.getReadPointer (o), b.getReadPointer (o), sizeof (float) * (size_t) kBlock) != 0) same = false;
+        }
+    }
+    check (many.getThreads() == 4, "four threads process the channel strips", juce::String (many.getThreads()));
+    check (same && level > 0.01f, "the same mix on 4 threads is bit-identical to 1 thread (main, buses, send taps)", juce::String (level, 3));
+}
+
 void testMixer()
 {
     std::cout << "Mixer" << std::endl;
@@ -714,6 +756,7 @@ void testPluginHosting (const juce::String& pluginPath)
         for (int i = 0; i < 300 && (e.host().numLoading() > 0 || ! e.host().find ("slot1")); ++i) pump (10);
     }
 
+
     // docking the plugin GUI into the app window's dock layer
     {
         juce::Component holder;
@@ -800,6 +843,42 @@ void testPluginHosting (const juce::String& pluginPath)
     check (err, "missing plugin reported as insert.error");
     p = render (e.mixer(), 50);
     check (p[0] > 0.05f, "channel still passes audio with a missing plugin");
+    // several cores: 16 channels with a heavy plugin each render faster on several threads
+    {
+        setEnv ("MERGE_TEST_PLUGIN_BURN_US", "400");
+        juce::String chans;
+        for (int i = 0; i < 32; ++i)
+            chans << (i ? "," : "") << "{\"src\":{\"kind\":\"" << (i < 16 ? "tone" : "none") << "\",\"freq\":440},\"gain\":1,\"inserts\":"
+                  << (i < 16 ? "[{\"id\":\"burn" + juce::String (i) + "\",\"pluginId\":\"" + pluginId + "\",\"bypass\":false}]" : juce::String ("[]"))
+                  << ",\"pan\":0,\"post\":1,\"main\":1,\"sends\":[],\"cue\":0}";
+        const auto plan = juce::JSON::parse ("{\"channels\":[" + chans + "],\"buses\":[],\"main\":{\"out\":1,\"inserts\":[]},"
+                                             "\"monitor\":{\"source\":\"main\",\"gain\":1},\"outputs\":[{\"src\":\"main\",\"side\":0}]}");
+        e.handleMessage (0, planMsg (plan));
+        for (int i = 0; i < 1000 && e.host().numLoading() > 0; ++i) pump (5);
+        e.handleMessage (0, planMsg (plan)); // every instance in the plan
+        pump (50);
+        auto timeBlocks = [&] (int threads) {
+            e.mixer().setThreads (threads);
+            e.mixer().prepare (kSr, kBlock, 0, 4);
+            e.handleMessage (0, planMsg (plan));
+            pump (20);
+            juce::AudioBuffer<float> out (4, kBlock);
+            for (int b = 0; b < 5; ++b) e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock); // warm up
+            const auto t0 = juce::Time::getHighResolutionTicks();
+            for (int b = 0; b < 40; ++b) e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
+            return juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1000.0 / 40.0;
+        };
+        const int cores = juce::jlimit (1, 4, juce::SystemStats::getNumCpus());
+        const double serial = timeBlocks (1), parallel = timeBlocks (cores);
+        e.mixer().setThreads (1);
+        e.mixer().prepare (kSr, kBlock, 0, 4);
+        setEnv ("MERGE_TEST_PLUGIN_BURN_US", nullptr);
+        const juce::String detail = juce::String (serial, 2) + " ms per block on 1 thread, " + juce::String (parallel, 2) + " ms on " + juce::String (cores);
+        if (cores >= 2)
+            check (parallel < serial / 1.3, "plugin racks run on several cores (16 heavy channels render faster)", detail);
+        else
+            std::cout << "  (one CPU: " << detail << ")" << std::endl;
+    }
 }
 
 void testWebSocketRoundTrip()
@@ -862,6 +941,7 @@ int runSelfTest (const juce::StringArray& args)
     testProtocolBasics();
     testBigMessages();
     testMixer();
+    testParallelStrips();
     testRouting();
     testLoudnessLong();
     testCrashAttribution();

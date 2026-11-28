@@ -104,6 +104,16 @@ public:
     juce::int64 recordedSamples() const noexcept { auto* r = recording.load(); return r ? r->samplesWritten.load() : 0; }
     bool recordOverrun() const noexcept { auto* r = recording.load(); return r && r->overrun.load(); }
 
+    /** Message thread, before prepare(): how many threads process channel strips (1 = the audio thread
+        alone, as before). More threads run the channels' plugin racks on several cores at once; the
+        sum into buses and Main LR stays on the audio thread, in the same order, so the output is
+        identical either way. */
+    void setThreads (int numThreads) { wantedThreads = juce::jlimit (1, 16, numThreads); }
+    int getThreads() const noexcept;
+    /** Message thread: the audio device's workgroup (macOS): worker threads join it, so they are
+        scheduled like the audio thread itself (on the performance cores). */
+    void setWorkgroup (const juce::AudioWorkgroup& wg);
+
     double getSampleRate() const { return sampleRate; }
     int getMaxBlock() const { return maxBlock; }
     std::atomic<int> pdcSamples { 0 }; // current channel latency compensation
@@ -169,7 +179,36 @@ private:
 
     float sourceSample (ChannelState&, const ChannelPlan&, const float* const* in, int numIn, int i) noexcept;
     /** Playback: a channel's clips for the block starting at transport sample `pos`, into dst[0..1]. */
-    void readClips (const ChannelPlan&, float* const* dst, int n, juce::int64 pos) noexcept;
+    void readClips (const ChannelPlan&, float* const* dst, int n, juce::int64 pos, juce::AudioBuffer<float>& readScratch) noexcept;
+
+    /** Scratch for one thread processing channel strips (so channels can run on several threads). */
+    struct Scratch
+    {
+        juce::AudioBuffer<float> play; // 2: the channel's playback for this block
+        juce::AudioBuffer<float> read; // 2: file samples before resampling
+        juce::AudioBuffer<float> raw;  // 2: the channel's source before gain (what gets recorded)
+    };
+    std::vector<Scratch> scratch; // [0] the audio thread, [1..] the workers
+    /** What every channel strip of the current block needs (set by the audio thread before dispatch). */
+    struct Block
+    {
+        MixPlan* plan = nullptr;
+        const float* const* in = nullptr;
+        int numIn = 0, n = 0, maxLat = 0;
+        juce::int64 pos = 0;
+        bool rolling = false;
+        RecordSession* rec = nullptr;
+        const int* chanLat = nullptr;
+    } block;
+    /** Phase 1 of a block, one channel: source / playback, gain, delay, plugin rack, delay
+        compensation, send taps. Touches only that channel's state: safe on any thread. */
+    void processChannelStrip (int c, Scratch& sc) noexcept;
+    std::array<bool, kNumChannels> stripActive {};
+
+    class Pool;
+    std::unique_ptr<Pool> pool;
+    int wantedThreads = 1;
+    juce::AudioWorkgroup deviceWorkgroup;
 
     std::atomic<bool> transportRunning { false };
     std::atomic<juce::int64> transportPos { 0 }, seekTo { -1 };
@@ -195,15 +234,12 @@ private:
 
     // scratch (allocated in prepare)
     juce::AudioBuffer<float> chanBuf;   // 2 per channel strip: [2c] left / mono, [2c+1] right
-    juce::AudioBuffer<float> tapBuf;    // send taps of the channel being processed: [side * kMaxInserts + k], k 0 = input
+    juce::AudioBuffer<float> tapBuf;    // send taps, per channel: [(c * 2 + side) * kMaxInserts + k], k 0 = input
     juce::AudioBuffer<float> busBuf;    // 2 per bus: channel sends in, then the bus output
     juce::AudioBuffer<float> busFeed;   // 2 per bus: what other buses feed into it this block
     juce::AudioBuffer<float> busPre;    // the bus being processed, before its fader (for pre sends)
     juce::AudioBuffer<float> mainFromBuses; // buses routed to Main LR
     juce::AudioBuffer<float> mainBuf, cueBuf, monBuf;
-    juce::AudioBuffer<float> playBuf;   // 2: the channel's playback for this block
-    juce::AudioBuffer<float> readBuf;   // 2: file samples before resampling
-    juce::AudioBuffer<float> rawBuf;    // 2: the channel's source before gain (what gets recorded)
 };
 
 } // namespace merge

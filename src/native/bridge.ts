@@ -75,7 +75,7 @@ interface NativeState {
   blacklisted: string[];
   pdc: number;
   /** audio performance over the last second (engine): load = time used / time available per block */
-  perf?: { load: number; peak: number; late: number; disk: number; xruns: number; playing: boolean };
+  perf?: { load: number; peak: number; late: number; disk: number; xruns: number; playing: boolean; threads?: number };
   inserts: Record<string, NativeInsert>;
   /** show file on disk (embedded app) */
   showPath?: string;
@@ -429,7 +429,7 @@ function onMessage(m: any) {
       break;
     }
     case 'perf':
-      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing } });
+      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads } });
       break;
     case 'intel.saved':
       useNative.setState({ notice: m.ok ? `Saved ${m.name}` : `Could not save ${m.name}` });

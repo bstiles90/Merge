@@ -31,6 +31,8 @@ public:
 
     void prepareToPlay (double, int) override
     {
+        // test hook: MERGE_TEST_PLUGIN_BURN_US = CPU time to spend per block, like a heavy plugin
+        burnUs = juce::SystemStats::getEnvironmentVariable ("MERGE_TEST_PLUGIN_BURN_US", "0").getIntValue();
         const int ch = getTotalNumInputChannels();
         delay.setSize (ch, 64);
         delay.clear();
@@ -56,7 +58,14 @@ public:
             }
         }
         pos = (pos + n) % 64;
+        if (burnUs > 0)
+        {
+            const auto until = juce::Time::getHighResolutionTicks() + juce::Time::secondsToHighResolutionTicks (burnUs * 1.0e-6);
+            volatile double x = 1.0;
+            while (juce::Time::getHighResolutionTicks() < until) x = x * 1.0000001 + 1.0e-9;
+        }
     }
+    int burnUs = 0;
 
     juce::AudioProcessorEditor* createEditor() override { return new juce::GenericAudioProcessorEditor (*this); }
     bool hasEditor() const override { return true; }
