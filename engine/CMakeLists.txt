@@ -55,6 +55,17 @@ juce_add_gui_app(MergeEngine
     com.apple.security.device.audio-input
   APP_SANDBOX_ENABLED FALSE)
 
+# Keep Merge's own symbols (its copy of JUCE above all) private. Otherwise the app exports them and
+# macOS binds a plugin's matching weak symbols to Merge's copy: a plugin built with another JUCE
+# version (e.g. Supertone Clear, JUCE 8.0.10) then runs half on its own JUCE, half on ours, and
+# corrupts memory as soon as it opens its editor.
+set_target_properties(MergeEngine PROPERTIES
+  C_VISIBILITY_PRESET hidden
+  CXX_VISIBILITY_PRESET hidden
+  OBJC_VISIBILITY_PRESET hidden
+  OBJCXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON)
+
 target_sources(MergeEngine PRIVATE
   src/Main.cpp
   src/Engine.cpp

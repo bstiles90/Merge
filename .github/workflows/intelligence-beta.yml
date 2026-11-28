@@ -75,6 +75,8 @@ jobs:
           plutil -p "$APP/Contents/Info.plist" | grep -E "CFBundle(Identifier|Name|Executable)"
           test "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" = "audio.merge.intelligence-beta"
           plutil -extract NSMicrophoneUsageDescription raw "$APP/Contents/Info.plist" | grep -q "audio interface"
+          # no JUCE symbols exported: plugins built with another JUCE version must not bind to ours
+          N=$(nm -gU -C "$BIN" | grep -cE '^[0-9a-f]+ [A-Za-z] (typeinfo (name )?for |vtable for |non-virtual thunk to )?juce::' || true); echo "exported JUCE symbols: $N"; test "$N" -eq 0
           PLUGIN_ID=$("$BIN" --print-plugin-ids | grep "Merge Test Gain" | cut -f1 | head -1)
           test -n "$PLUGIN_ID"
           DATA="$HOME/Library/$APP_NAME"

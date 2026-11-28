@@ -87,6 +87,8 @@ jobs:
           # identity: production bundle id, and the microphone prompt text (empty = no audio input)
           test "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" = "audio.merge.engine"
           plutil -extract NSMicrophoneUsageDescription raw "$APP/Contents/Info.plist" | grep -q "audio interface"
+          # no JUCE symbols exported: plugins built with another JUCE version must not bind to ours
+          N=$(nm -gU -C "$APP/Contents/MacOS/Merge" | grep -cE '^[0-9a-f]+ [A-Za-z] (typeinfo (name )?for |vtable for |non-virtual thunk to )?juce::' || true); echo "exported JUCE symbols: $N"; test "$N" -eq 0
           PLUGIN_ID=$("$APP/Contents/MacOS/Merge" --print-plugin-ids | grep "Merge Test Gain" | cut -f1 | head -1)
           echo "test plugin id: $PLUGIN_ID"
           test -n "$PLUGIN_ID"
