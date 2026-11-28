@@ -339,6 +339,30 @@ void Engine::finishRecording (int clientId)
     send (obj ({ { "type", "record.done" }, { "folder", recordingShow }, { "takes", takes }, { "overrun", overrun } }), clientId);
 }
 
+void Engine::filesDropped (const juce::StringArray& paths, double x, double y)
+{
+    juce::Array<juce::File> list;
+    for (const auto& p : paths)
+    {
+        const juce::File f (p);
+        if (f.isDirectory())
+        {
+            auto inside = f.findChildFiles (juce::File::findFiles, false);
+            inside.sort();
+            list.addArray (inside);
+        }
+        else list.add (f);
+    }
+    juce::Array<juce::var> files;
+    for (const auto& f : list)
+        if (auto info = multitrack.describe (f)) // audio files only: anything else is skipped
+            files.add (obj ({ { "file", info->path }, { "name", info->name }, { "duration", info->duration },
+                              { "channels", info->channels }, { "sampleRate", info->sampleRate } }));
+    std::cout << "[drop] " << paths.size() << " item(s), " << files.size() << " audio file(s)" << std::endl;
+    send (obj ({ { "type", "media.dropped" }, { "files", files }, { "x", x }, { "y", y },
+                 { "skipped", list.size() - files.size() } }));
+}
+
 juce::File Engine::showFolder() const
 {
     auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Merge Shows");

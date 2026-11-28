@@ -68,25 +68,47 @@ function ClipView({ clip, pps, h, view, selected, onSelect }: { clip: Clip; pps:
     }
   }, [clip, pps, va, cw, ch, mediaVer]);
 
-  const drag = useRef<{ x: number; start: number } | null>(null);
+  // drag: sideways moves the clip in time; up / down moves it to another track (on release)
+  const drag = useRef<{ x: number; y: number; start: number; target: HTMLElement | null } | null>(null);
+  const [dy, setDy] = useState(0);
+  const rowUnder = (e: React.PointerEvent) => {
+    const el = (document.elementsFromPoint(e.clientX, e.clientY) as HTMLElement[]).find((x) => x.dataset?.track && !x.contains(e.currentTarget as Node));
+    return el ?? null;
+  };
   const color = s.channels.find((c) => c.id === clip.trackId)?.color ?? '#8d8d8d';
   const offline = !clip.file && !getMedia(clip.bufferId);
   return (
     <div
       className={'clip' + (selected ? ' selected' : '') + (offline ? ' offline' : '')}
-      style={{ left: x0, width: w, background: color + '88', borderColor: color }}
+      style={{ left: x0, width: w, background: color + '88', borderColor: color, ...(dy ? { transform: `translateY(${dy}px)`, zIndex: 5, opacity: 0.85 } : {}) }}
       onPointerDown={(e) => {
         e.stopPropagation();
         onSelect();
         (e.target as HTMLElement).setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, start: clip.start };
+        drag.current = { x: e.clientX, y: e.clientY, start: clip.start, target: null };
       }}
       onPointerMove={(e) => {
-        if (!drag.current) return;
-        const start = Math.max(0, drag.current.start + (e.clientX - drag.current.x) / pps);
-        s.update((st) => ({ clips: st.clips.map((c) => (c.id === clip.id ? { ...c, start } : c)) }));
+        const d = drag.current;
+        if (!d) return;
+        const start = Math.max(0, d.start + (e.clientX - d.x) / pps);
+        if (start !== clip.start) s.update((st) => ({ clips: st.clips.map((c) => (c.id === clip.id ? { ...c, start } : c)) }));
+        const moved = e.clientY - d.y;
+        setDy(Math.abs(moved) > 6 ? moved : 0);
+        const row = Math.abs(moved) > 6 ? rowUnder(e) : null;
+        const ok = row && row.dataset.track !== clip.trackId && s.channels.some((c) => c.id === row.dataset.track) ? row : null;
+        if (ok !== d.target) {
+          d.target?.classList.remove('drop-target');
+          ok?.classList.add('drop-target');
+          d.target = ok;
+        }
       }}
-      onPointerUp={() => (drag.current = null)}
+      onPointerUp={() => {
+        const to = drag.current?.target?.dataset.track;
+        drag.current?.target?.classList.remove('drop-target');
+        drag.current = null;
+        setDy(0);
+        if (to) s.update((st) => ({ clips: st.clips.map((c) => (c.id === clip.id ? { ...c, trackId: to } : c)) }));
+      }}
       title={offline ? 'Audio not loaded (browser recordings are kept in memory for this session)' : clip.file ?? clip.name}
     >
       {h >= 34 && (
@@ -348,7 +370,7 @@ export function TimelineView() {
           {tracks.map((t) => {
             const ch = s.channels.find((c) => c.id === t.id);
             return (
-              <div key={t.id} className="tl-row" style={{ height: trackH }}>
+              <div key={t.id} className="tl-row" data-track={t.id} style={{ height: trackH }}>
                 <div className={'tl-head' + (trackH < 34 ? ' slim' : '')} style={{ borderLeftColor: t.color }}>
                   <span className="tl-name" title={t.name}>{t.name}</span>
                   <div className="tl-btns">
@@ -367,7 +389,7 @@ export function TimelineView() {
                     )}
                   </div>
                 </div>
-                <div className="tl-lane" style={{ width: length * pps }} onPointerDown={() => setSel(null)}>
+                <div className="tl-lane" data-lane={t.id} data-pps={pps} style={{ width: length * pps }} onPointerDown={() => setSel(null)}>
                   {s.clips
                     .filter((c) => c.trackId === t.id && c.start * pps < view.left + view.width + 50 && (c.start + c.duration) * pps > view.left - 50)
                     .map((c) => (

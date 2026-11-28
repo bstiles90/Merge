@@ -32,6 +32,8 @@ public:
 private:
     void timerCallback() override;
     juce::PropertiesFile& settings();
+    /** macOS: catch files dropped from Finder (the web view can't see their paths); retried until the web view exists. */
+    void hookFileDrop (int attempt);
 
     Engine& engine;
     juce::File uiDir;

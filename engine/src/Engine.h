@@ -58,6 +58,9 @@ public:
     std::function<void (const juce::var&)> extraSink; // tests can observe outgoing messages
     /** Set by the app window: where (window coordinates) the console's plugin dock is, and whether it's shown. */
     std::function<void (juce::Rectangle<int>, bool)> onDockBounds;
+    /** Files dropped on the app window (macOS: from Finder), at a point in the console's coordinates.
+        Folders are opened one level deep; the console decides where the audio goes. */
+    void filesDropped (const juce::StringArray& paths, double x, double y);
 
 private:
     void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,

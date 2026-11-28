@@ -232,6 +232,12 @@ function onTransportChange(st: ConsoleState, prev: ConsoleState) {
 
 /** Waveform overviews for clips whose audio is on disk. */
 const peaksAsked = new Set<string>();
+if (typeof window !== 'undefined') {
+  const files = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
+  window.addEventListener('dragover', (e) => { if (files(e)) { e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; } });
+  window.addEventListener('drop', (e) => { if (files(e)) e.preventDefault(); });
+}
+
 export function askPeaks(st: ConsoleState) {
   for (const c of st.clips)
     if (c.file && !getMedia(c.bufferId) && !peaksAsked.has(c.file)) {
@@ -495,6 +501,26 @@ function onMessage(m: any) {
         st.update((x) => ({ clips: [...x.clips, ...clips] }));
       }
       askPeaks(useConsole.getState());
+      break;
+    }
+    case 'media.dropped': {
+      // files dropped from Finder (the engine knows their paths): one file onto a track lane goes
+      // there, at the time under the pointer; anything else goes through the multitrack review
+      const files = (m.files ?? []) as AudioFileInfo[];
+      if (!files.length) {
+        useNative.setState({ notice: m.skipped ? 'Only audio files can be dropped here' : 'Nothing to import' });
+        break;
+      }
+      const lane = (document.elementFromPoint(m.x, m.y) as HTMLElement | null)?.closest('[data-lane]') as HTMLElement | null;
+      const st = useConsole.getState();
+      const trackId = lane?.dataset.lane;
+      if (files.length === 1 && trackId && st.channels.some((c) => c.id === trackId)) {
+        const pps = Number(lane!.dataset.pps) || 1;
+        const start = Math.max(0, (m.x - lane!.getBoundingClientRect().left) / pps);
+        const f = files[0];
+        st.update((x) => ({ clips: [...x.clips, { id: newId('clip'), trackId, name: f.name, start, offset: 0, duration: f.duration, bufferId: f.file, channels: f.channels, file: f.file }] }));
+        askPeaks(useConsole.getState());
+      } else useNative.setState({ pendingMultitrack: files });
       break;
     }
     case 'media.peaks': {

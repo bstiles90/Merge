@@ -1282,3 +1282,6 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .surf-bank { margin-top: 6px; }
 .panel-sub { margin-top: 12px; font-size: 10px; font-weight: 800; letter-spacing: 1px; color: var(--dim); text-transform: uppercase; }
 .hint.err { color: #e06c6c; }
+
+/* timeline: the track a dragged clip will move to */
+.tl-row.drop-target .tl-lane { outline: 2px solid var(--accent); outline-offset: -2px; }

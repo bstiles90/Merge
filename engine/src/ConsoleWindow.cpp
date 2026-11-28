@@ -8,6 +8,7 @@ namespace merge
 
 #if JUCE_MAC
 void macKeepAwake (void* windowNSView); // MacSupport.mm
+bool macOnFileDrop (void* windowNSView, std::function<void (const juce::StringArray&, double, double)> handler);
 #endif
 
 juce::File findUiDirectory()
@@ -129,6 +130,7 @@ ConsoleWindow::ConsoleWindow (Engine& e, const juce::String& devUrl)
     std::cout << "[ui] loading console: " << url << std::endl;
    #if JUCE_MAC
     macKeepAwake (getWindowHandle());
+    hookFileDrop (0);
    #endif
 
     // Plugin dock: a child native layer attached to this window, so the plugin's own GUI (native
@@ -154,8 +156,25 @@ ConsoleWindow::ConsoleWindow (Engine& e, const juce::String& devUrl)
     startTimerHz (1);
 }
 
+void ConsoleWindow::hookFileDrop (int attempt)
+{
+   #if JUCE_MAC
+    juce::Component::SafePointer<ConsoleWindow> safe (this);
+    const bool hooked = macOnFileDrop (getWindowHandle(), [safe] (const juce::StringArray& paths, double x, double y) {
+        if (safe) safe->engine.filesDropped (paths, x, y);
+    });
+    if (! hooked && attempt < 20)
+        juce::Timer::callAfterDelay (500, [safe, attempt] { if (safe) safe->hookFileDrop (attempt + 1); });
+   #else
+    juce::ignoreUnused (attempt);
+   #endif
+}
+
 ConsoleWindow::~ConsoleWindow()
 {
+   #if JUCE_MAC
+    macOnFileDrop (nullptr, {}); // nothing to deliver drops to any more
+   #endif
     engine.host().undock();
     engine.host().getDockHolder = nullptr;
     engine.onDockBounds = nullptr;
