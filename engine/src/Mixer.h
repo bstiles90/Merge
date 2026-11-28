@@ -110,6 +110,10 @@ public:
         identical either way. */
     void setThreads (int numThreads) { wantedThreads = juce::jlimit (1, 16, numThreads); }
     int getThreads() const noexcept;
+    /** Diagnostics: channel strips processed by each thread ([0] = the audio thread) since the last
+        call, and the slowest worker wake-up (ms) in that time. */
+    std::vector<int> takeStripsPerThread();
+    double takeWorstWakeMs();
     /** Message thread: the audio device's workgroup (macOS): worker threads join it, so they are
         scheduled like the audio thread itself (on the performance cores). */
     void setWorkgroup (const juce::AudioWorkgroup& wg);

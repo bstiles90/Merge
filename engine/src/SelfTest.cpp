@@ -864,9 +864,19 @@ void testPluginHosting (const juce::String& pluginPath)
             pump (20);
             juce::AudioBuffer<float> out (4, kBlock);
             for (int b = 0; b < 5; ++b) e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock); // warm up
+            e.mixer().takeStripsPerThread();
+            e.mixer().takeWorstWakeMs();
             const auto t0 = juce::Time::getHighResolutionTicks();
             for (int b = 0; b < 40; ++b) e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
-            return juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1000.0 / 40.0;
+            const double ms = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1000.0 / 40.0;
+            if (threads > 1)
+            {
+                juce::StringArray per;
+                for (int x : e.mixer().takeStripsPerThread()) per.add (juce::String (x));
+                std::cout << "  (" << threads << " threads: strips per thread " << per.joinIntoString ("/") << ", slowest worker wake-up "
+                          << juce::String (e.mixer().takeWorstWakeMs(), 2) << " ms)" << std::endl;
+            }
+            return ms;
         };
         const int cores = juce::jlimit (1, 4, juce::SystemStats::getNumCpus());
         const double serial = timeBlocks (1), parallel = timeBlocks (cores);

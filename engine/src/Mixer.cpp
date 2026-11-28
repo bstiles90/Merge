@@ -123,9 +123,13 @@ public:
         ++wgGeneration;
     }
 
+    std::array<std::atomic<int>, 17> perThread {};
+    std::atomic<double> worstWakeMs { 0 };
+
     /** Audio thread: run fn (ctx, item, thread) for items 0..count-1 on this thread and the workers. */
     void run (int count, void (*fn) (void*, int, int), void* ctx) noexcept
     {
+        startTicks.store (juce::Time::getHighResolutionTicks(), std::memory_order_relaxed);
         job = fn;
         jobCtx = ctx;
         total.store (count, std::memory_order_relaxed);
@@ -160,6 +164,8 @@ private:
                     if (wg) wg.join (token); else token.reset();
                     joined = g;
                 }
+                const double wake = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - pool.startTicks.load (std::memory_order_relaxed)) * 1000.0;
+                if (wake > pool.worstWakeMs.load (std::memory_order_relaxed) && wake < 1000.0) pool.worstWakeMs.store (wake, std::memory_order_relaxed);
                 pool.work (id);
             }
         }
@@ -174,12 +180,14 @@ private:
         while ((i = next.fetch_add (1, std::memory_order_acq_rel)) < total.load (std::memory_order_relaxed))
         {
             job (jobCtx, i, thread);
+            perThread[(size_t) juce::jmin (thread, 16)].fetch_add (1, std::memory_order_relaxed);
             done.fetch_add (1, std::memory_order_acq_rel);
         }
     }
 
     std::vector<std::unique_ptr<Worker>> list;
     std::atomic<int> next { 1 << 30 }, total { 0 }, done { 0 };
+    std::atomic<juce::int64> startTicks { 0 };
     void (*job) (void*, int, int) = nullptr;
     void* jobCtx = nullptr;
     juce::SpinLock wgLock;
@@ -190,6 +198,16 @@ private:
 Mixer::Mixer() = default;
 
 int Mixer::getThreads() const noexcept { return 1 + (pool ? pool->numWorkers() : 0); }
+
+std::vector<int> Mixer::takeStripsPerThread()
+{
+    std::vector<int> v;
+    if (pool)
+        for (int i = 0; i <= pool->numWorkers(); ++i) v.push_back (pool->perThread[(size_t) i].exchange (0));
+    return v;
+}
+
+double Mixer::takeWorstWakeMs() { return pool ? pool->worstWakeMs.exchange (0) : 0.0; }
 
 void Mixer::setWorkgroup (const juce::AudioWorkgroup& wg)
 {
