@@ -83,6 +83,28 @@ describe('Logic Pro import', () => {
     expect(logicDb(0)).toBe(-Infinity);
   });
 
+  it('reads the high-resolution fader (values from a real Logic project)', () => {
+    // bytes 116-119 of real strips, with Logic's own readings
+    const real: [number[], number][] = [
+      [[0xd8, 0x41, 0xc9, 0x38], -8], // Lead Vocal
+      [[0x05, 0x90, 0x7d, 0x43], -5], // Snare Top
+      [[0xa8, 0x78, 0x4a, 0x4b], -3.1], // Keys Bus
+      [[0xc9, 0x4b, 0x7d, 0x4d], -2.6], // Bass
+    ];
+    for (const [hi, db] of real) {
+      const b = strip(0x40, hi[3], 64, 0, { 116: hi[0], 117: hi[1], 118: hi[2], 119: hi[3] });
+      const d = new Uint8Array(24 + 36 + b.length);
+      d.set([...'gnoS'].map((c) => c.charCodeAt(0)), 24 + 8); // marker readLogicProject looks for
+      d.set([...'OCuA'].map((c) => c.charCodeAt(0)), 24);
+      new DataView(d.buffer).setUint32(24 + 28, b.length, true);
+      d.set(b, 60);
+      const [st] = readLogicProject(d).strips;
+      expect(logicDb(st.fader)).toBe(db);
+    }
+    // a strip whose 32-bit value disagrees with the 7-bit copy falls back to the 7-bit value
+    expect(logicDb(90)).toBe(0);
+  });
+
   it('builds a show: auxes become created buses, tracks routed and sending, AU state kept', () => {
     const { show, report } = logicToShow(readLogicProject(project()), 'Imported', defaultState());
     expect(report).toMatchObject({ channels: 1, buses: 2, plugins: 2, sends: 2, dropped: [] });

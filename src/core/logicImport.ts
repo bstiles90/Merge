@@ -104,7 +104,7 @@ export function readLogicProject(data: Uint8Array): LogicProject {
         index,
         kind,
         name: '',
-        fader: b[85],
+        fader: faderValue(b),
         pan: b[89],
         output: b[92],
         ...(kind === 'aux' ? { input: b[94] - 4 } : {}),
@@ -143,10 +143,21 @@ export function readLogicProject(data: Uint8Array): LogicProject {
   return { strips: out };
 }
 
-/** Logic's 0-127 fader value in dB (127 = +6, 90 = 0, 0 = off). */
+/** Logic's 0-127 fader value in dB: 40·log10(v / 90), so 90 = 0 dB, 127 ≈ +6, 0 = off.
+    Checked against a real project: −8.0, −5.0, −3.1 and −2.6 dB strips read back exactly. */
 export function logicDb(v: number): number {
   if (v <= 0) return -Infinity;
-  return Math.round((40 * Math.log10(v / 127) + 6) * 10) / 10;
+  return Math.round(40 * Math.log10(v / 90) * 10) / 10 + 0; // + 0: no "-0"
+}
+
+/** A strip's fader: the 32-bit value at bytes 116-119 (0-127 with 24 fractional bits) when it
+    agrees with the 7-bit copy at byte 85 (its top byte), otherwise the 7-bit value. */
+function faderValue(b: Uint8Array): number {
+  if (b.length >= 120) {
+    const v = (b[116] | (b[117] << 8) | (b[118] << 16) | (b[119] << 24)) >>> 0;
+    if (v >>> 24 === b[85]) return v / 2 ** 24;
+  }
+  return b[85];
 }
 
 const b64 = (bytes: Uint8Array) => {
