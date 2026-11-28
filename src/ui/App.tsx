@@ -16,6 +16,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { InsertSlot } from '../core/types';
 import { sendNative, startEmbedded, useNative } from '../native/bridge';
 import { EMBEDDED } from '../native/embedded';
+import { MultitrackImport } from './MultitrackImport';
 import { IntelligenceView } from './IntelligenceView';
 import { toggleNative } from './NativePanel';
 
@@ -424,6 +425,7 @@ export function App() {
       </header>
       {err && <div className="error-bar">Audio engine failed to start: {err}</div>}
       {native.notice && <div className="notice-bar">{native.notice}</div>}
+      <MultitrackImport />
       {native.crashed && (
         <div className="error-bar crash-bar">
           Merge closed unexpectedly last time (usually a plugin).

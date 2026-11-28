@@ -11,7 +11,7 @@ import { importLogic } from '../core/logicImport';
 import { crashNotice, setSlotOffline, type CrashedPlugin } from '../core/pluginOff';
 import { loadPresets, setPresetStorage } from '../core/stripPresets';
 import { attachNative, nativeDevices, nativeNetStatus, receiveMidi, receiveSurfaceSettings, setSurfaceSaver } from '../control/surface/io';
-import { assignMultitrack, takesToClips, type AudioFileInfo } from '../core/multitrack';
+import { takesToClips, type AudioFileInfo } from '../core/multitrack';
 import { services } from '../core/services';
 import { addPeaks, getMedia } from '../audio/media';
 import { newId } from '../core/defaults';
@@ -77,6 +77,8 @@ interface NativeState {
   showPath?: string;
   /** short status line, e.g. "Saved" */
   notice?: string;
+  /** a multitrack import waiting for the engineer to confirm which file goes on which channel */
+  pendingMultitrack?: AudioFileInfo[];
   /** the engine quit unexpectedly last time (most likely a plugin): offer to bypass plugins */
   crashed?: boolean;
   /** the plugin blamed for that crash, until it's found in the show and switched off */
@@ -230,7 +232,7 @@ function onTransportChange(st: ConsoleState, prev: ConsoleState) {
 
 /** Waveform overviews for clips whose audio is on disk. */
 const peaksAsked = new Set<string>();
-function askPeaks(st: ConsoleState) {
+export function askPeaks(st: ConsoleState) {
   for (const c of st.clips)
     if (c.file && !getMedia(c.bufferId) && !peaksAsked.has(c.file)) {
       peaksAsked.add(c.file);
@@ -481,10 +483,8 @@ function onMessage(m: any) {
       const st = useConsole.getState();
       const files = (m.files ?? []) as AudioFileInfo[];
       if (m.track === 'multitrack') {
-        // a multitrack: every file to its channel, all starting at 0 so they stay in sync
-        const { clips, unassigned } = assignMultitrack(st, files, 0);
-        st.update((x) => ({ clips: [...x.clips, ...clips] }));
-        useNative.setState({ notice: `Imported ${clips.length} track${clips.length === 1 ? '' : 's'}` + (unassigned.length ? `; no free channel for ${unassigned.map((f) => f.name).join(', ')}` : '') });
+        // a multitrack: the engineer confirms which file goes on which channel first (MultitrackImport)
+        if (files.length) useNative.setState({ pendingMultitrack: files });
       } else if (typeof m.track === 'string') {
         let at = services.playhead();
         const clips = files.map((f) => {

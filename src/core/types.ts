@@ -307,6 +307,8 @@ export interface ConsoleState {
   midiFaders: MidiFaderMap[];
   clips: Clip[];
   markers: Marker[];
+  /** multitrack import: file name (without numbering) → channel name, as the engineer confirmed it */
+  multitrackNames?: Record<string, string>;
   transport: TransportState;
   /** program loudness target (integrated LUFS) for the meter and, later, auto-mastering */
   loudnessTarget: number;
