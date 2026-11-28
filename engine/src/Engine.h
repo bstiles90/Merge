@@ -100,6 +100,12 @@ private:
     juce::File runMarker;
     bool crashedLastRun = false;
     juce::var crashedPlugin; // {kind, slotId, name} of the plugin blamed for the last crash
+    // audio performance, measured in the audio callback and reported once a second (engine menu, log)
+    std::atomic<double> perfLoadSum { 0 }, perfLoadPeak { 0 };
+    std::atomic<int> perfBlocks { 0 }, perfOverruns { 0 };
+    double perfSampleRate = 48000;
+    int perfTick = 0, perfLastXruns = -1;
+    void reportPerformance();
     juce::ThreadPool jobs { 2 };                       // waveform overviews
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 };

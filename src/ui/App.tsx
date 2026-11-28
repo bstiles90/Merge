@@ -42,7 +42,7 @@ const WORKSPACES: { id: Workspace; label: string; tabs: Tab[]; ready: boolean; a
 
 /** Engine status dot + sample rate; click for a quick audio menu (rate, buffer, device). */
 function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
-  const native = useNative(useShallow((st) => ({ status: st.status, device: st.device, pdc: st.pdc })));
+  const native = useNative(useShallow((st) => ({ status: st.status, device: st.device, pdc: st.pdc, perf: st.perf })));
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -105,6 +105,17 @@ function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
                 ))}
               </select>
               <div className="hint engine-note">Changing these restarts the audio device for a moment: do it before the service, not during.</div>
+              {native.perf && (
+                <div className="show-menu-info" title="Measured every second. Load: time the engine needs for each audio block, against the time it has (over 100% = a dropout). Disk: tracks whose audio wasn't read from disk in time.">
+                  <div className="menu-label">Performance (last second)</div>
+                  <div>
+                    Load {Math.round(native.perf.load * 100)}% · peak <b style={native.perf.peak > 1 ? { color: 'var(--mute, #e5484d)' } : undefined}>{Math.round(native.perf.peak * 100)}%</b>
+                  </div>
+                  <div className={native.perf.late || native.perf.disk || native.perf.xruns ? '' : 'hint'}>
+                    Dropouts: {native.perf.late} late · {native.perf.disk} disk · {native.perf.xruns} device
+                  </div>
+                </div>
+              )}
             </>
           )}
           <button className="menu-item" onClick={() => { setOpen(false); onAudioSettings(); }}>Audio settings…</button>

@@ -107,6 +107,8 @@ public:
     double getSampleRate() const { return sampleRate; }
     int getMaxBlock() const { return maxBlock; }
     std::atomic<int> pdcSamples { 0 }; // current channel latency compensation
+    /** playback reads whose audio wasn't buffered in time (heard as a gap): the disk fell behind */
+    std::atomic<uint32_t> diskMisses { 0 };
 
 private:
     struct Smooth

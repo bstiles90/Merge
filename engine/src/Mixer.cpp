@@ -666,7 +666,7 @@ void Mixer::readClips (const ChannelPlan& cp, float* const* dst, int n, juce::in
         {
             // same rate: sample-accurate copy
             const auto start = (juce::int64) std::llround (from);
-            f->reader->read (rb, fch, start, count);
+            if (! f->reader->read (rb, fch, start, count)) diskMisses.fetch_add (1, std::memory_order_relaxed);
             for (int c = 0; c < 2; ++c)
                 juce::FloatVectorOperations::add (dst[c] + at, rb[juce::jmin (c, fch - 1)], count);
         }
@@ -676,7 +676,7 @@ void Mixer::readClips (const ChannelPlan& cp, float* const* dst, int n, juce::in
             const auto base = (juce::int64) std::floor (from);
             const double frac = from - (double) base;
             const int need = juce::jmin (readBuf.getNumSamples(), (int) std::ceil (frac + count * ratio) + 2);
-            f->reader->read (rb, fch, base, need);
+            if (! f->reader->read (rb, fch, base, need)) diskMisses.fetch_add (1, std::memory_order_relaxed);
             for (int c = 0; c < 2; ++c)
             {
                 const float* in = rb[juce::jmin (c, fch - 1)];

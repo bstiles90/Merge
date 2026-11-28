@@ -130,6 +130,8 @@ juce::String Engine::statusText() const
 void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
 {
     virtualDevice.reset();
+    perfSampleRate = d->getCurrentSampleRate();
+    perfLastXruns = -1;
     mix.prepare (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(),
                  d->getActiveInputChannels().countNumberOfSetBits(), d->getActiveOutputChannels().countNumberOfSetBits());
     plugins.setAudioConfig (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples());
@@ -140,7 +142,36 @@ void Engine::audioDeviceStopped() { mix.release(); }
 void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
                                                const juce::AudioIODeviceCallbackContext&)
 {
+    const auto t0 = juce::Time::getHighResolutionTicks();
     mix.process (in, numIn, out, numOut, n);
+    // load = time spent / time available for this block; over 1 the block was late (a dropout)
+    const double load = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * perfSampleRate / juce::jmax (1, n);
+    perfLoadSum.store (perfLoadSum.load (std::memory_order_relaxed) + load, std::memory_order_relaxed);
+    if (load > perfLoadPeak.load (std::memory_order_relaxed)) perfLoadPeak.store (load, std::memory_order_relaxed);
+    perfBlocks.fetch_add (1, std::memory_order_relaxed);
+    if (load > 1.0) perfOverruns.fetch_add (1, std::memory_order_relaxed);
+}
+
+void Engine::reportPerformance()
+{
+    const int blocks = perfBlocks.exchange (0);
+    const double avg = blocks ? perfLoadSum.exchange (0) / blocks : 0, peak = perfLoadPeak.exchange (0);
+    const int overruns = perfOverruns.exchange (0);
+    const int disk = (int) mix.diskMisses.exchange (0);
+    int xruns = 0;
+    if (auto* d = devices.getCurrentAudioDevice())
+        if (const int total = d->getXRunCount(); total >= 0)
+        {
+            xruns = perfLastXruns >= 0 ? juce::jmax (0, total - perfLastXruns) : 0;
+            perfLastXruns = total;
+        }
+    const bool playing = mix.isTransportRunning();
+    if (playing || overruns || disk || xruns)
+        std::cout << "[perf] load " << juce::roundToInt (avg * 100) << "% avg, " << juce::roundToInt (peak * 100) << "% peak; "
+                  << overruns << " late block(s), " << disk << " disk miss(es), " << xruns << " device dropout(s)"
+                  << (playing ? " (playing)" : "") << std::endl;
+    send (obj ({ { "type", "perf" }, { "load", round3 (avg) }, { "peak", round3 (peak) }, { "late", overruns },
+                 { "disk", disk }, { "xruns", xruns }, { "playing", playing } }));
 }
 
 void Engine::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -583,6 +614,7 @@ void Engine::timerCallback()
 {
     sendQueuedPieces();
     mix.collectGarbage();
+    if (++perfTick >= 30) { perfTick = 0; reportPerformance(); } // the timer runs at 30 Hz
     if (ws.numClients() == 0 && ! extraSink) return;
     juce::Array<juce::var> chans, buses;
     for (int c = 0; c < kNumChannels; ++c)
