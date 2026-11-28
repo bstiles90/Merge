@@ -458,3 +458,36 @@ See [MERGE_INTELLIGENCE_STRATEGY_ARCHITECTURE.md](MERGE_INTELLIGENCE_STRATEGY_AR
   - a de-esser (`deesser.intensity`);
   - a vocal or speech compressor (`compression.intensity`);
   - a speech EQ (band gain).
+
+## 14. Staged compression chains (November 2026, engineer requirement)
+
+Engineers stage compression: no single compressor does all the gain reduction. The first
+real strip (lead vocal) runs three in series:
+
+| Stage | Plugin | Job | Typical gain reduction |
+|---|---|---|---|
+| 1 | CLA-76 (fast, drive-type) | catches peaks and transients | 2–3 dB |
+| 2 | CLA-2A (slow, opto, peak reduction) | levels the performance | 2–3 dB |
+| 3 | Pro-C 3 (threshold) | smooths what is left | light |
+
+Rules that follow:
+
+1. **The chain is the unit of control.** The operator asks for `compression.intensity` on the
+   *chain* (and says whether the problem is peaks or overall level swing). It never addresses
+   one stage directly.
+2. **The staging profile is protected.** Each stage's gain reduction on the approved baseline is
+   measured between the plugins (rack tap points), confirmed by the engineer, and stored as a
+   per-stage range. Actions keep every stage inside its range; staging drift is itself a finding.
+3. **Series coupling is measured, not assumed.** Lightening stage 1 sends more level to stage 2,
+   which compresses harder and partly cancels the change. Characterisation therefore runs on the
+   whole chain in place: for each permitted control (stage controls and the channel input gain),
+   record how every stage's gain reduction and the chain's output level respond (a sensitivity
+   matrix). Single-plugin maps still give the parameter meanings and units.
+4. **Moves are solved jointly and applied in small closed-loop steps.** The controller solves for
+   the smallest combination of control moves that reaches the requested change while staying in
+   the staging ranges, applies a fraction of it, re-measures every stage, and repeats.
+5. **Direction comes from the diagnosis.** Excess peaks (crest factor, transient overshoot) shift
+   work towards stage 1; excess level swing over seconds (short-term loudness spread) towards
+   stage 2. Stage 3 changes only if it is doing more than its range, which points upstream.
+6. **Input gain is upstream of every stage.** "The singer got louder" raises all three stages at
+   once; the correct action is input gain, not compression (validation plan class G*).

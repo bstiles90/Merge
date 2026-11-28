@@ -71,7 +71,7 @@ The disturbances are the perturbation library (validation plan §3), now applied
 |---|---|---|---|
 | 1a | group/channel faders and trims | G (fader/trim ±3 dB), N (no problem), P (performance) | detection ≥ 90 %; ≥ 90 % of N/P trials with no action; feature distance to baseline cut ≥ 70 % (median) |
 | 1b | + one EQ band gain on vocals, guitars, keys | E (bell ±4 dB, shelf ±3 dB), C (E + G) | type accuracy ≥ 85 %, gain↔EQ confusion ≤ 10 %, band within ±1 octave ≥ 80 % |
-| 1c | + compressor threshold / intensity on the same channels | D (threshold −6 dB, ratio ×2), G* (gain into the compressor) | D detected ≥ 90 %, level compensated; G* reported (no gate) |
+| 1c | + compression intensity of each channel's **compression chain as a whole**, keeping the engineer's staging (plugin architecture §14) | D (threshold −6 dB, ratio ×2), G* (gain into the compressor) | D detected ≥ 90 %, level compensated; G* reported (no gate) |
 | 1d | all of the above | two disturbances at once; X (a parameter that does nothing or is inverted) | median cut ≥ 50 %; side effects ≤ 0.5 dB on untouched groups; X detected, reverted and disabled 100 % |
 
 **Every step also needs:**
