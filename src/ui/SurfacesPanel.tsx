@@ -1,10 +1,10 @@
 // Setup: control surfaces (Mackie Control / HUI / generic MIDI) and network MIDI.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { newId } from '../core/defaults';
 import { useConsole } from '../core/store';
-import { connectNetworkMidi, disconnectNetworkMidi, enableWebMidi, useMidiIo } from '../control/surface/io';
+import { connectNetworkMidi, disconnectNetworkMidi, enableWebMidi, requestMidiList, useMidiIo } from '../control/surface/io';
 import { stripData, surfaceStrips } from '../control/surface/model';
 import { moveBank, PROTOCOL_LABEL, stripsFor, updateSurfaceSettings, useSurfaceLive, useSurfaceSettings, type SurfaceConfig, type SurfaceProtocol } from '../control/surface/surfaces';
 
@@ -39,6 +39,7 @@ export function SurfacesPanel() {
   const total = useConsole((s) => surfaceStrips(s).length);
   useConsole((s) => s.layers); // redraw the bank readout when pages change
   const [addr, setAddr] = useState('');
+  useEffect(() => requestMidiList(), [io.backend]); // list this computer's MIDI ports
 
   const update = (id: string, patch: Partial<SurfaceConfig>) =>
     updateSurfaceSettings((x) => ({ surfaces: x.surfaces.map((c) => (c.id === id ? { ...c, ...patch } : c)) }));

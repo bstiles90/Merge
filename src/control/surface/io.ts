@@ -48,7 +48,11 @@ export function attachNative(send: ((msg: object) => void) | null) {
   nativeSend = send;
   if (send) {
     useMidiIo.setState({ backend: 'native' });
-    send({ type: 'midi.use', ...wanted });
+    // MIDI wakes up only when there are surfaces (or the setup page asks for the device list)
+    if (wanted.inputs.length || wanted.outputs.length) {
+      send({ type: 'midi.use', ...wanted });
+      send({ type: 'midi.list' });
+    }
   } else if (useMidiIo.getState().backend === 'native') {
     useMidiIo.setState({ backend: 'none', inputs: [], outputs: [], open: { inputs: [], outputs: [] }, net: undefined });
   }
@@ -97,6 +101,11 @@ export function useMidiPorts(inputs: string[], outputs: string[]) {
   wanted = { inputs: [...new Set(inputs)].filter(Boolean), outputs: [...new Set(outputs)].filter(Boolean) };
   if (nativeSend) nativeSend({ type: 'midi.use', ...wanted });
   else webRefresh?.();
+}
+
+/** Ask the engine for its MIDI devices and network session (the setup page). */
+export function requestMidiList() {
+  nativeSend?.({ type: 'midi.list' });
 }
 
 export function midiSend(port: string, msgs: number[][]) {

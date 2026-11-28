@@ -43,7 +43,7 @@ private:
     void timerCallback() override;
     struct Impl;
     std::unique_ptr<Impl> impl;
-    bool enabled = false;
+    bool enabled = false, touched = false; // touched: the system session was ever switched on by us
     juce::String lastStatus;
 };
 

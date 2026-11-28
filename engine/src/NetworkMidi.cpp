@@ -36,7 +36,7 @@ struct NetworkMidi::Impl
     void* bonjour = nullptr;
 };
 
-NetworkMidi::NetworkMidi() : impl (std::make_unique<Impl>()) { startTimer (1500); }
+NetworkMidi::NetworkMidi() : impl (std::make_unique<Impl>()) {} // nothing runs until switched on
 
 NetworkMidi::~NetworkMidi()
 {
@@ -56,6 +56,9 @@ bool NetworkMidi::ownSession() const
 void NetworkMidi::setEnabled (bool on, const juce::String& nameIn)
 {
     const auto name = nameIn.isNotEmpty() ? nameIn : juce::String ("Merge");
+    if (! on && ! touched) return; // never switched on: nothing to switch off (and no CoreMIDI wake-up)
+    touched = true;
+    if (on && ! isTimerRunning()) startTimer (1500); // peers come and go
 #if JUCE_MAC
     enabled = macSessionSetEnabled (on, name) && on;
 #else
@@ -105,6 +108,17 @@ void NetworkMidi::disconnect (const juce::String& address)
 juce::var NetworkMidi::describe() const
 {
 #if JUCE_MAC
+    if (! touched)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("type", "netmidi");
+        o->setProperty ("available", true);
+        o->setProperty ("system", true);
+        o->setProperty ("bonjour", true);
+        o->setProperty ("enabled", false);
+        o->setProperty ("peers", juce::Array<juce::var>());
+        return juce::var (o);
+    }
     auto v = macSessionDescribe();
     if (auto* o = v.getDynamicObject()) o->setProperty ("type", "netmidi");
     return v;

@@ -20,7 +20,9 @@ juce::var toVar (const juce::StringArray& s)
 }
 } // namespace
 
-MidiPorts::MidiPorts() { startTimer (2000); }
+// Nothing touches the system's MIDI until the console asks (the first device list wakes CoreMIDI,
+// which can take a second): no cost at all for a console without surfaces.
+MidiPorts::MidiPorts() = default;
 
 MidiPorts::~MidiPorts()
 {
@@ -58,8 +60,11 @@ juce::var MidiPorts::describe() const
 
 void MidiPorts::use (const juce::StringArray& in, const juce::StringArray& out)
 {
+    if (in.isEmpty() && out.isEmpty() && inputs.empty() && outputs.empty() && ! isTimerRunning())
+        return; // no surfaces, never were: leave MIDI asleep
     wantIn = in;
     wantOut = out;
+    if (! isTimerRunning()) startTimer (2000); // watch for surfaces plugged in / out
     reopen();
 }
 

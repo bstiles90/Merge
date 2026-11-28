@@ -53,8 +53,7 @@ Engine::Engine()
         std::cout << "[ws] UI client connected" << std::endl;
         send (obj ({ { "type", "hello" }, { "engine", "merge-engine" }, { "version", MERGE_ENGINE_VERSION }, { "crashed", crashedLastRun }, { "crashedPlugin", crashedPlugin } }), id);
         send (deviceInfo(), id);
-        send (midi.describe(), id);
-        send (netMidi.describe(), id);
+        // (MIDI devices are listed when the console asks: midi.list)
         send (obj ({ { "type", "plugins" }, { "list", plugins.describePlugins() }, { "scanning", plugins.isScanning() } }), id);
     };
     settingsFile = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile (MERGE_DATA_FOLDER "/audio-device.xml");
