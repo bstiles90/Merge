@@ -39,6 +39,10 @@ export interface NativeInsert {
   editorOpen?: boolean;
   error?: string;
   params: NativeParam[];
+  /** from the plugin's description: which plugin map applies */
+  vendor?: string;
+  version?: string;
+  format?: string;
 }
 
 export interface NativeDevice {
@@ -387,7 +391,7 @@ function onMessage(m: any) {
       setInsert(m.slotId, { loading: true, error: undefined });
       break;
     case 'insert.ready': {
-      setInsert(m.slotId, { loading: false, name: m.name, latency: m.latency, hasEditor: m.hasEditor, params: m.params, error: undefined });
+      setInsert(m.slotId, { loading: false, name: m.name, latency: m.latency, hasEditor: m.hasEditor, params: m.params, error: undefined, vendor: m.vendor, version: m.version, format: m.format });
       const slot = findSlot(stateOnly(useConsole.getState()), m.slotId);
       if (slot?.state && !m.stateApplied) {
         engineState.set(m.slotId, slot.state);
@@ -403,6 +407,9 @@ function onMessage(m: any) {
       setInsert(m.slotId, { params: cur.map((p) => byId.get(p.id) ?? p) });
       break;
     }
+    case 'intel.saved':
+      useNative.setState({ notice: m.ok ? `Saved ${m.name}` : `Could not save ${m.name}` });
+      break;
     case 'insert.state':
       engineState.set(m.slotId, m.state);
       patchSlot(m.slotId, { state: m.state });

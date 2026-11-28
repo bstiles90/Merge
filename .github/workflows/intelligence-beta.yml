@@ -33,6 +33,7 @@ jobs:
         shell: bash
         run: |
           export MERGE_VERSION="Intelligence Beta ${GITHUB_SHA:0:7}"
+          export MERGE_INTELLIGENCE=1
           npm ci
           npm test
           npm run build

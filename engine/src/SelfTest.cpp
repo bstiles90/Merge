@@ -647,6 +647,8 @@ void testPluginHosting (const juce::String& pluginPath)
     for (auto& v : sent) if (v["type"] == "insert.ready") ready = v;
     check (ready["slotId"] == "slot1", "insert.ready reported for the slot");
     check ((int) ready["latency"] == 64, "plugin latency reported", ready["latency"].toString());
+    check (ready["format"].toString() == "VST3" && ready["vendor"].toString().isNotEmpty(), "plugin vendor and format reported (which plugin map applies)",
+           ready["vendor"].toString() + " / " + ready["format"].toString() + " " + ready["version"].toString());
     juce::String gainId; // VST3 parameter ids are numeric; find it by name like the UI does
     if (auto* params = ready["params"].getArray())
         for (auto& prm : *params)

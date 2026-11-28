@@ -664,10 +664,12 @@ void PluginHost::pumpLoadQueue()
                 }
                 sl.insert = ins;
                 auto& p = ins->plugin();
+                const auto desc = p.getPluginDescription(); // vendor / version / format: which plugin map applies
                 std::cout << "[insert] ready " << p.getName() << " (" << slotId << ")" << (stateApplied ? " with its settings" : "") << std::endl;
                 send (obj ({ { "type", "insert.ready" }, { "slotId", slotId }, { "pluginId", pluginId }, { "name", p.getName() },
                              { "latency", ins->getLatency() }, { "hasEditor", p.hasEditor() }, { "channels", ins->getPluginChannels() },
-                             { "stateApplied", stateApplied }, { "params", ins->describeParams() } }));
+                             { "stateApplied", stateApplied }, { "params", ins->describeParams() },
+                             { "vendor", desc.manufacturerName }, { "version", desc.version }, { "format", desc.pluginFormatName } }));
                 if (onInstancesChanged) onInstancesChanged(); // now it joins the audio path
                 finishLoad();
             });

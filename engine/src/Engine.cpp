@@ -249,7 +249,7 @@ void Engine::handleMessage (int clientId, const juce::String& text)
     }
     else if (type == "device.set") setDevice (msg);
     else if (type == "loudness.reset") mix.loudness.reset();
-    else if (type.startsWith ("show.") || type == "logic.open" || type == "media.import") handleShowMessage (clientId, type, msg); // file dialogs
+    else if (type.startsWith ("show.") || type == "logic.open" || type == "media.import" || type == "intel.save") handleShowMessage (clientId, type, msg); // file dialogs
     else if (type == "transport") handleTransport (clientId, msg);
     else if (type == "media.peaks")
     {
@@ -405,6 +405,24 @@ void Engine::handleShowMessage (int clientId, const juce::String& type, const ju
                                   send (obj ({ { "type", "show.saved" }, { "ok", ok }, { "path", f.getFullPathName() } }), clientId);
                               });
     }
+#if MERGE_INTELLIGENCE
+    else if (type == "intel.save")
+    {
+        // Intelligence Beta: save a report the console made (e.g. the plugin list) where the engineer chooses
+        const auto text = msg["text"].toString();
+        const auto name = msg["name"].toString().isNotEmpty() ? msg["name"].toString() : juce::String ("Merge Intelligence report.json");
+        auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Merge Intelligence");
+        dir.createDirectory();
+        chooser = std::make_unique<juce::FileChooser> ("Save report", dir.getChildFile (juce::File::createLegalFileName (name)), "*.json");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this, text, clientId] (const juce::FileChooser& fc) {
+                                  auto f = fc.getResult();
+                                  if (f == juce::File()) return;
+                                  const bool ok = f.replaceWithText (text);
+                                  send (obj ({ { "type", "intel.saved" }, { "ok", ok }, { "name", f.getFileName() } }), clientId);
+                              });
+    }
+#endif
     else if (type == "logic.open")
     {
         // a Logic Pro project: the console turns its ProjectData into a show

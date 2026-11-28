@@ -16,15 +16,18 @@ import { useShallow } from 'zustand/react/shallow';
 import type { InsertSlot } from '../core/types';
 import { sendNative, startEmbedded, useNative } from '../native/bridge';
 import { EMBEDDED } from '../native/embedded';
+import { IntelligenceView } from './IntelligenceView';
 import { toggleNative } from './NativePanel';
 
-type Tab = 'mix' | 'timeline' | 'scenes' | 'setup' | 'io';
+type Tab = 'mix' | 'timeline' | 'scenes' | 'setup' | 'io' | 'intel';
 const TABS: [Tab, string][] = [
   ['mix', 'Mix'],
   ['timeline', 'Record / Timeline'],
   ['scenes', 'Scenes'],
   ['setup', 'Setup'],
   ['io', 'I/O'],
+  // Merge Intelligence Beta only
+  ...(__MERGE_INTELLIGENCE__ ? ([['intel', 'Intelligence']] as [Tab, string][]) : []),
 ];
 
 const TAB_HINTS: Partial<Record<Tab, string>> = { setup: 'Fader pages (layers), user keys, mute groups, DCAs, metering', io: 'Channel names, inputs and routing; buses; output patch; devices, plugins, MIDI' };
@@ -32,7 +35,7 @@ const TAB_HINTS: Partial<Record<Tab, string>> = { setup: 'Fader pages (layers), 
 /** Workspaces share one show and engine; each shows the pages for that job. */
 type Workspace = 'live' | 'record';
 const WORKSPACES: { id: Workspace; label: string; tabs: Tab[]; ready: boolean; about: string }[] = [
-  { id: 'live', label: 'Live', tabs: ['mix', 'scenes', 'setup', 'io'], ready: true, about: 'Mix the service: faders, scenes, I/O and routing' },
+  { id: 'live', label: 'Live', tabs: ['mix', 'scenes', 'setup', 'io', ...(__MERGE_INTELLIGENCE__ ? (['intel'] as Tab[]) : [])], ready: true, about: 'Mix the service: faders, scenes, I/O and routing' },
   { id: 'record', label: 'Record', tabs: ['timeline', 'io'], ready: true, about: 'Record and play back: timeline, transport' },
 ];
 
@@ -440,6 +443,7 @@ export function App() {
         {tab === 'scenes' && <ScenesView />}
         {tab === 'setup' && <SetupView />}
         {tab === 'io' && <IOView />}
+        {__MERGE_INTELLIGENCE__ && tab === 'intel' && <IntelligenceView />}
       </main>
     </div>
   );
