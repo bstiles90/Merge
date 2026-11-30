@@ -66,6 +66,12 @@ function usePerfChip(perf: NativePerf | undefined) {
       clearTimeout(timer);
     };
   }, []);
+  // re-check every second: a report that stops coming is itself the alarm (engine stuck)
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((x) => x + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
   return chipState(perf, performance.now(), lastBad?.atMs, lastBad?.reason);
 }
 

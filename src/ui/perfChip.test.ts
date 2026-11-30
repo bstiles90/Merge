@@ -8,6 +8,13 @@ describe('DSP chip', () => {
     expect(chipState(undefined, 4000, 3999)).toBeUndefined();
   });
 
+  it('says the engine is not responding when its reports stop', () => {
+    expect(chipState({ ...normal, at: 1000 }, 4000)?.text).toBe('DSP 45%');
+    const stuck = chipState({ ...normal, load: 0, at: 1000 }, 5000);
+    expect(stuck?.text).toBe('ENGINE NOT RESPONDING');
+    expect(stuck?.level).toBe('bad');
+  });
+
   it('shows rounded average load and labels multiple cores', () => {
     expect(chipState({ ...normal, load: 0.451, threads: 3 }, 5000)?.text).toBe('DSP 45% · 3 cores');
     expect(chipState({ ...normal, threads: 1 }, 5000)?.text).toBe('DSP 45%');

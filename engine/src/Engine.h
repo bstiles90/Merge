@@ -62,6 +62,9 @@ public:
         Folders are opened one level deep; the console decides where the audio goes. */
     void filesDropped (const juce::StringArray& paths, double x, double y);
 
+    /** Start the hang watchdog (start() does this; public for the self-test). */
+    void startWatchdog();
+
 private:
     void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
                                            const juce::AudioIODeviceCallbackContext&) override;
@@ -108,6 +111,13 @@ private:
     void reportPerformance();
     static bool multicoreSetting();
     void setMulticore (bool on);
+    // hang watchdog: a thread that logs when the audio callback or the message thread stops coming back,
+    // naming the plugin each is inside and the last console message (the log is the only witness)
+    std::atomic<double> audioBusySinceMs { 0 }, mainBeatMs { 0 };
+    juce::SpinLock lastMessageLock;
+    juce::String lastMessage;
+    std::unique_ptr<juce::Thread> watchdog;
+    friend class HangWatchdog;
     juce::ThreadPool jobs { 2 };                       // waveform overviews
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 };

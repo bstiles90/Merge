@@ -1,3 +1,4 @@
+#include <sstream>
 // `MergeEngine --selftest [--plugin path/to/MergeTestGain.vst3]`
 // Offline checks of the mixer, loudness, plugin hosting (incl. PDC, bypass, state)
 // and the WebSocket control link. Exit code = number of failures.
@@ -937,6 +938,23 @@ void testPluginHosting (const juce::String& pluginPath)
     }
 }
 
+/** A hang leaves a trace: the watchdog logs a message thread that stops responding. */
+void testHangWatchdog()
+{
+    std::cout << "Hang watchdog" << std::endl;
+    std::stringstream captured;
+    {
+        auto e = std::make_unique<Engine>();
+        auto* old = std::cout.rdbuf (captured.rdbuf());
+        e->startWatchdog();
+        juce::Thread::sleep (2800); // the message thread "hangs": its timer can't tick
+        e.reset();                  // stops the watchdog before the stream is restored
+        std::cout.rdbuf (old);
+    }
+    const auto text = juce::String (captured.str());
+    check (text.contains ("[hang] main thread not responding"), "a message thread that stops responding is logged", text.trim().substring (0, 120));
+}
+
 void testWebSocketRoundTrip()
 {
     std::cout << "WebSocket round trip" << std::endl;
@@ -1008,6 +1026,7 @@ int runSelfTest (const juce::StringArray& args)
     testTruePeak();
     testPluginHosting (pluginPath);
     testWebSocketRoundTrip();
+    testHangWatchdog();
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURE(S)") << std::endl;
     return failures;
 }

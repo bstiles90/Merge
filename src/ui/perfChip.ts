@@ -1,6 +1,8 @@
 import type { NativePerf } from '../native/bridge';
 
 export const perfHoldMs = 3000;
+/** The engine reports once a second: this long without a report means it is stuck. */
+export const perfStaleMs = 3500;
 
 export interface PerfChipState {
   text: string;
@@ -24,6 +26,12 @@ export function chipState(
   lastBadReason?: string,
 ): PerfChipState | undefined {
   if (!perf) return;
+  if (perf.at !== undefined && nowMs - perf.at > perfStaleMs)
+    return {
+      text: 'ENGINE NOT RESPONDING',
+      level: 'bad',
+      title: `No report from the audio engine for ${Math.round((nowMs - perf.at) / 1000)} s: it is stuck (a plugin, most likely). merge.log names what it is inside.`,
+    };
   const text = `DSP ${Math.round(perf.load * 100)}%${perf.threads && perf.threads > 1 ? ` · ${perf.threads} cores` : ''}`;
   const reason = perfBadReason(perf);
   if (reason) return { text, level: 'bad', title: `${reason} in the last second` };

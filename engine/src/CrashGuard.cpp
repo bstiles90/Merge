@@ -1,4 +1,5 @@
 #include "CrashGuard.h"
+#include <atomic>
 #include <csignal>
 #include <cstring>
 #if JUCE_WINDOWS
@@ -16,6 +17,8 @@ namespace merge::crash
 namespace
 {
 thread_local const Tag* tCurrent = nullptr;
+thread_local int tRole = 0; // 1 = audio thread, 2 = message thread
+std::atomic<const Tag*> gAudioTag { nullptr }, gMainTag { nullptr };
 char gPath[2048] {};
 
 void writeCulprit() noexcept
@@ -59,7 +62,24 @@ void Tag::set (const char* kind, const juce::String& slotId, const juce::String&
     // copyToUTF8 may cut the newline off a very long name: the reader doesn't need it
 }
 
-void enter (const Tag* t) noexcept { tCurrent = t; }
+void enter (const Tag* t) noexcept
+{
+    tCurrent = t;
+    if (tRole == 1) gAudioTag.store (t, std::memory_order_relaxed);
+    else if (tRole == 2) gMainTag.store (t, std::memory_order_relaxed);
+}
+void markAudioThread() noexcept { tRole = 1; gAudioTag.store (tCurrent, std::memory_order_relaxed); }
+void markMainThread() noexcept { tRole = 2; gMainTag.store (tCurrent, std::memory_order_relaxed); }
+const Tag* audioThreadTag() noexcept { return gAudioTag.load (std::memory_order_relaxed); }
+const Tag* mainThreadTag() noexcept { return gMainTag.load (std::memory_order_relaxed); }
+
+juce::String describe (const Tag* t)
+{
+    if (t == nullptr) return "no plugin";
+    const auto parts = juce::StringArray::fromTokens (juce::String::fromUTF8 (t->text).trim(), "\t", "");
+    if (parts.size() < 3) return "a plugin";
+    return parts[0] + " " + parts[2] + " (" + parts[1] + ")";
+}
 const Tag* current() noexcept { return tCurrent; }
 
 void install (const juce::File& file)

@@ -23,6 +23,15 @@ struct Tag
 void enter (const Tag* t) noexcept;
 const Tag* current() noexcept;
 
+/** Hang watchdog: mark the calling thread as the audio thread / the message thread, so another
+    thread can see which plugin it is inside (audioThreadTag / mainThreadTag; null = none). */
+void markAudioThread() noexcept;
+void markMainThread() noexcept;
+const Tag* audioThreadTag() noexcept;
+const Tag* mainThreadTag() noexcept;
+/** "render  Weiss Deess (ins_x)" for a log line, or "no plugin". */
+juce::String describe (const Tag* t);
+
 /** RAII: mark the calling thread as inside a plugin for a scope. */
 struct Scope
 {

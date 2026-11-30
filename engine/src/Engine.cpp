@@ -76,6 +76,76 @@ void Engine::setMulticore (bool on)
     else if (devices.getCurrentAudioDevice() != nullptr) { devices.closeAudioDevice(); devices.restartLastAudioDevice(); }
 }
 
+/** Logs when the audio callback or the message thread hangs (and when it comes back): which
+    plugin it is inside, the last console message, and what is loading. Without it a hang leaves
+    no trace: the log just stops. Reads only atomics and a spin-locked string. */
+class HangWatchdog : public juce::Thread
+{
+public:
+    explicit HangWatchdog (Engine& e) : Thread ("Merge watchdog"), engine (e) {}
+    ~HangWatchdog() override { stopThread (2000); }
+
+    static constexpr double kAudioHangMs = 1000, kMainHangMs = 2000;
+
+    void run() override
+    {
+        bool audioHung = false, mainHung = false;
+        double audioWorst = 0, mainWorst = 0;
+        while (! threadShouldExit())
+        {
+            wait (250);
+            const double now = juce::Time::getMillisecondCounterHiRes();
+            // audio: one callback that has not returned
+            const double since = engine.audioBusySinceMs.load();
+            const double audioFor = since > 0 ? now - since : 0;
+            if (audioFor > kAudioHangMs)
+            {
+                if (! audioHung)
+                    log ("[hang] audio thread stuck in one block for " + ms (audioFor) + ", inside " + crash::describe (crash::audioThreadTag())
+                         + " (" + juce::String (engine.mix.getThreads()) + " mix thread(s))");
+                audioHung = true;
+                audioWorst = juce::jmax (audioWorst, audioFor);
+            }
+            else if (audioHung)
+            {
+                log ("[hang] audio thread back after about " + ms (audioWorst));
+                audioHung = false;
+                audioWorst = 0;
+            }
+            // message thread: the 30 Hz timer stopped ticking
+            const double beat = engine.mainBeatMs.load();
+            const double mainFor = beat > 0 ? now - beat : 0;
+            if (mainFor > kMainHangMs)
+            {
+                if (! mainHung)
+                {
+                    juce::String last;
+                    {
+                        const juce::SpinLock::ScopedLockType sl (engine.lastMessageLock);
+                        last = engine.lastMessage;
+                    }
+                    log ("[hang] main thread not responding for " + ms (mainFor) + ", inside " + crash::describe (crash::mainThreadTag())
+                         + "; last console message: " + (last.isNotEmpty() ? last : juce::String ("none"))
+                         + "; audio thread " + (since > 0 ? "inside a block for " + ms (audioFor) + " (" + crash::describe (crash::audioThreadTag()) + ")" : juce::String ("running")));
+                }
+                mainHung = true;
+                mainWorst = juce::jmax (mainWorst, mainFor);
+            }
+            else if (mainHung)
+            {
+                log ("[hang] main thread back after about " + ms (mainWorst));
+                mainHung = false;
+                mainWorst = 0;
+            }
+        }
+    }
+
+private:
+    static juce::String ms (double v) { return juce::String (juce::roundToInt (v)) + " ms"; }
+    static void log (const juce::String& line) { std::cout << line << std::endl; }
+    Engine& engine;
+};
+
 Engine::Engine()
 {
     mix.setThreads (channelThreads (multicoreSetting()));
@@ -101,6 +171,7 @@ Engine::Engine()
 
 Engine::~Engine()
 {
+    watchdog.reset();
     stopTimer();
     netMidi.send = nullptr;
     netMidi.setEnabled (false, {}); // its network thread delivers into `midi`: stop it first
@@ -113,6 +184,14 @@ Engine::~Engine()
     devices.closeAudioDevice();
     virtualDevice.reset();
     mix.release();
+}
+
+void Engine::startWatchdog()
+{
+    crash::markMainThread();
+    mainBeatMs = juce::Time::getMillisecondCounterHiRes();
+    watchdog = std::make_unique<HangWatchdog> (*this);
+    watchdog->startThread (juce::Thread::Priority::low);
 }
 
 bool Engine::start (const Options& opt)
@@ -131,6 +210,7 @@ bool Engine::start (const Options& opt)
         std::cout << "[crash] last run crashed in " << r->name << " (" << r->slotId << ", " << r->kind << ")" << std::endl;
     }
     crash::install (culprit);
+    startWatchdog();
     if (! opt.virtualDevice)
     {
         auto saved = juce::parseXML (settingsFile);
@@ -193,7 +273,10 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
                                                const juce::AudioIODeviceCallbackContext&)
 {
     const auto t0 = juce::Time::getHighResolutionTicks();
+    crash::markAudioThread(); // the device may change its audio thread: cheap, so every block
+    audioBusySinceMs.store (juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
     mix.process (in, numIn, out, numOut, n);
+    audioBusySinceMs.store (0, std::memory_order_relaxed);
     // load = time spent / time available for this block; over 1 the block was late (a dropout)
     const double load = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * perfSampleRate / juce::jmax (1, n);
     perfLoadSum.store (perfLoadSum.load (std::memory_order_relaxed) + load, std::memory_order_relaxed);
@@ -292,6 +375,11 @@ void Engine::handleMessage (int clientId, const juce::String& text)
 {
     const auto msg = juce::JSON::parse (text);
     const auto type = msg["type"].toString();
+    if (type != "chunk")
+    {
+        const juce::SpinLock::ScopedLockType sl (lastMessageLock);
+        lastMessage = type + (msg["slotId"].isString() ? " " + msg["slotId"].toString() : juce::String());
+    }
     if (type == "chunk")
     {
         // a big message from the console, sent in pieces: reassemble, then handle it
@@ -671,6 +759,7 @@ void Engine::sendQueuedPieces()
 
 void Engine::timerCallback()
 {
+    mainBeatMs.store (juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
     sendQueuedPieces();
     mix.collectGarbage();
     if (++perfTick >= 30) { perfTick = 0; reportPerformance(); } // the timer runs at 30 Hz
