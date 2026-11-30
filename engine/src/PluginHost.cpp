@@ -81,9 +81,20 @@ bool HostedInsert::applyLayout (bool withSidechain)
     auto tryLayout = [this] (const juce::AudioChannelSet& main, const juce::AudioChannelSet& side) {
         juce::AudioProcessor::BusesLayout l;
         l.inputBuses.add (main);
-        for (int b = 1; b < instance->getBusCount (true); ++b) l.inputBuses.add (b == 1 ? side : juce::AudioChannelSet::disabled());
+        // a sidechain bus removed earlier (main-only layout) is added back here
+        const int ins = juce::jmax (instance->getBusCount (true), side.isDisabled() ? 1 : 2);
+        for (int b = 1; b < ins; ++b) l.inputBuses.add (b == 1 ? side : juce::AudioChannelSet::disabled());
         l.outputBuses.add (main);
         for (int b = 1; b < instance->getBusCount (false); ++b) l.outputBuses.add (juce::AudioChannelSet::disabled());
+        return instance->setBusesLayout (l);
+    };
+    // main bus only: plugins that let the host remove buses (many Audio Units) drop their sidechain
+    // input altogether. Some (FabFilter Pro-Q 4 AU) read a sidechain input that is only switched
+    // off and crash, because the host gives a switched-off input no buffer.
+    auto tryMainOnly = [this] (const juce::AudioChannelSet& main) {
+        juce::AudioProcessor::BusesLayout l;
+        l.inputBuses.add (main);
+        l.outputBuses.add (main);
         return instance->setBusesLayout (l);
     };
     bool ok = false, sideOn = false;
@@ -93,6 +104,7 @@ bool HostedInsert::applyLayout (bool withSidechain)
         if (withSidechain && sidechainCapable)
             for (const auto& side : { juce::AudioChannelSet::stereo(), juce::AudioChannelSet::mono() })
                 if (tryLayout (main, side)) { ok = sideOn = true; break; }
+        if (! ok) ok = tryMainOnly (main);
         if (! ok) ok = tryLayout (main, juce::AudioChannelSet::disabled());
         if (ok) break;
     }
