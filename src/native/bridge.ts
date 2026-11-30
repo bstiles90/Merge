@@ -84,6 +84,11 @@ export interface NativePerf {
   /** the critical path: the heaviest chain that must run in order (channel -> buses -> Main LR),
    *  share of one core in total and per strip; more cores can't bring the load below it */
   path?: { share: number; strips: [string, number][] };
+  /** delay compensation the show needs, and the most the engine lines up (samples) */
+  pdc?: number;
+  pdcCap?: number;
+  /** plugins with long latency: [name, strip, samples] */
+  latent?: [string, string, number][];
   /** the audio device is open but asked for no audio in the last second */
   noBlocks?: boolean;
   /** the plugin it is inside, if known */
@@ -460,7 +465,7 @@ function onMessage(m: any) {
       break;
     }
     case 'perf':
-      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads, multicore: m.multicore, stalledOff: m.stalledOff, stuckMs: m.stuckMs, stuckIn: m.stuckIn, noBlocks: m.noBlocks, top: m.top, path: m.path, at: performance.now() } });
+      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads, multicore: m.multicore, stalledOff: m.stalledOff, stuckMs: m.stuckMs, stuckIn: m.stuckIn, noBlocks: m.noBlocks, top: m.top, path: m.path, pdc: m.pdc, pdcCap: m.pdcCap, latent: m.latent, at: performance.now() } });
       break;
     case 'mix.stalled': {
       // strips: channels 0..63, then buses as 64 + bus

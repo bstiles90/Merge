@@ -446,6 +446,24 @@ void Engine::reportPerformance()
             for (auto& r : *st) pl << " " << r[0].toString() << " " << juce::roundToInt ((double) r[1] * 100) << "%";
         std::cout << pl << std::endl;
     }
+    // delay compensation: the show needs more plugin delay than the mixer can line up
+    const int pdcWanted = mix.pdcWanted.load(), pdcCap = mix.getPdcCap();
+    perf.getDynamicObject()->setProperty ("pdc", pdcWanted);
+    perf.getDynamicObject()->setProperty ("pdcCap", pdcCap);
+    if (pdcWanted > pdcCap && pdcWanted != pdcOverLogged)
+    {
+        pdcOverLogged = pdcWanted;
+        juce::String line = "[pdc] the show needs " + juce::String (pdcWanted) + " samples of delay compensation, over the "
+                            + juce::String (pdcCap) + "-sample limit: paths through these plugins are out of time:";
+        for (auto& l : plugins.latencies (2048)) line << " " << l.name << " on " << l.strip << " " << l.samples << ";";
+        std::cout << line << std::endl;
+    }
+    else if (pdcWanted <= pdcCap) pdcOverLogged = 0;
+    {
+        juce::Array<juce::var> slow;
+        for (auto& l : plugins.latencies (2048)) if (slow.size() < 6) slow.add (arr ({ l.name, l.strip, l.samples }));
+        perf.getDynamicObject()->setProperty ("latent", slow);
+    }
     if (stuckMs > 1000)
     {
         perf.getDynamicObject()->setProperty ("stuckMs", juce::roundToInt (stuckMs));

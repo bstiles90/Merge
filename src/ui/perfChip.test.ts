@@ -21,6 +21,11 @@ describe('DSP chip', () => {
     expect(stuck?.level).toBe('bad');
   });
 
+  it('warns when the plugins need more delay compensation than the engine covers', () => {
+    expect(chipState({ ...normal, pdc: 60000, pdcCap: 48000 }, 5000)?.text).toBe('PDC OVER LIMIT');
+    expect(chipState({ ...normal, pdc: 3000, pdcCap: 48000 }, 5000)?.text).toBe('DSP 45%');
+  });
+
   it('shows rounded average load and labels multiple cores', () => {
     expect(chipState({ ...normal, load: 0.451, threads: 3 }, 5000)?.text).toBe('DSP 45% · 3 cores');
     expect(chipState({ ...normal, threads: 1 }, 5000)?.text).toBe('DSP 45%');

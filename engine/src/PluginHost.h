@@ -111,6 +111,9 @@ public:
         `seconds` (resets every plugin's count): heaviest first. */
     struct Cost { juce::String name, strip; double share = 0; };
     std::vector<Cost> takeCosts (double seconds);
+    /** Loaded plugins with a latency of at least `minSamples`, longest first: name, strip, samples. */
+    struct Latency { juce::String name, strip; int samples = 0; };
+    std::vector<Latency> latencies (int minSamples) const;
     bool setParam (const juce::String& slotId, const juce::String& paramId, float normalised);
     bool setState (const juce::String& slotId, const juce::String& base64);
     juce::String getState (const juce::String& slotId) const;

@@ -824,6 +824,16 @@ int PluginHost::numLoading() const
     return n;
 }
 
+std::vector<PluginHost::Latency> PluginHost::latencies (int minSamples) const
+{
+    std::vector<Latency> out;
+    for (auto& [id, s] : slots)
+        if (s.insert && ! s.bypass && s.insert->getLatency() >= minSamples)
+            out.push_back ({ s.insert->plugin().getName(), s.strip, s.insert->getLatency() });
+    std::sort (out.begin(), out.end(), [] (const Latency& a, const Latency& b) { return a.samples > b.samples; });
+    return out;
+}
+
 std::vector<PluginHost::Cost> PluginHost::takeCosts (double seconds)
 {
     std::vector<Cost> all;

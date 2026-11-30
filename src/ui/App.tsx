@@ -187,6 +187,20 @@ function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
               <div className={native.perf.late || native.perf.disk || native.perf.xruns ? '' : 'hint'}>
                 Dropouts: {native.perf.late} late · {native.perf.disk} disk · {native.perf.xruns} device
               </div>
+              {native.perf.pdc !== undefined && native.device && (() => {
+                const sr = native.device.sampleRate || 48000, over = !!native.perf.pdcCap && native.perf.pdc > native.perf.pdcCap;
+                return (
+                  <div title="Plugin delay compensation: every path is delayed to line up with the slowest plugin chain. Over the limit, paths through the slowest plugins are out of time.">
+                    <div className="menu-label" style={{ marginTop: 6 }}>
+                      Delay compensation: <b style={over ? { color: 'var(--mute, #e5484d)' } : undefined}>{Math.round((1000 * native.perf.pdc) / sr)} ms</b>
+                      {over ? ` — over the ${Math.round((1000 * (native.perf.pdcCap ?? 0)) / sr)} ms limit: paths out of time` : ''}
+                    </div>
+                    {!!native.perf.latent?.length && (
+                      <div className="hint">{native.perf.latent.map(([name, strip, n]) => `${name} (${stripName(strip)}) ${Math.round((1000 * n) / sr)} ms`).join(' · ')}</div>
+                    )}
+                  </div>
+                );
+              })()}
               {!!native.perf.path?.strips?.length && (
                 <div title="The heaviest chain that has to run in order: a channel, the buses it feeds, Main LR. More cores can't make a block faster than this chain: over 100% means no number of cores is enough.">
                   <div className="menu-label" style={{ marginTop: 6 }}>

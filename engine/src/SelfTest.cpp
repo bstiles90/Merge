@@ -1023,6 +1023,27 @@ void testPluginHosting (const juce::String& pluginPath)
                    "sidechain: the key comes from the chosen channel, pre or post its fader",
                    "none " + juce::String (none, 4) + ", pre " + juce::String (pre, 4) + ", post " + juce::String (post, 4));
             check (onBus > 0.05f, "sidechain: a bus plugin keyed from a channel", juce::String (onBus, 4));
+
+            // solo (PFL) a channel and the bus it feeds, the bus with a 64-sample plugin: in the cue
+            // they must arrive together (a 1 kHz tone summed in phase = twice the level; 64 samples
+            // apart it would be about the same level as one)
+            {
+                juce::String chans;
+                for (int i = 0; i < 32; ++i)
+                    chans << (i ? "," : "") << "{\"src\":{\"kind\":\"" << (i == 0 ? "tone" : "none") << "\",\"freq\":1000},\"gain\":1,\"inserts\":[],\"pan\":0,\"post\":1,\"main\":0,"
+                          << "\"sends\":" << (i == 0 ? "[{\"bus\":\"bus9\",\"gain\":1,\"tap\":\"post\"}]" : "[]") << ",\"cue\":" << (i == 0 ? 1 : 0) << ",\"cuePre\":true}";
+                const auto plan = juce::JSON::parse ("{\"channels\":[" + chans + "],\"buses\":[{\"id\":\"bus9\",\"out\":1,\"to\":\"main\",\"cuePre\":1,\"inserts\":[{\"id\":\"cueLat\",\"pluginId\":\"" + pluginId + "\",\"bypass\":false}]}],"
+                                                     "\"main\":{\"out\":1,\"inserts\":[]},\"monitor\":{\"source\":\"cue\",\"gain\":1},\"outputs\":[{\"src\":\"monitor\",\"side\":0},{\"src\":\"monitor\",\"side\":1}]}");
+                e.handleMessage (0, planMsg (plan));
+                for (int i = 0; i < 300 && (e.host().numLoading() > 0 || ! e.host().find ("cueLat")); ++i) pump (10);
+                e.handleMessage (0, planMsg (plan));
+                pump (20);
+                const float cue = render (e.mixer(), 80, 20, 2)[0];
+                // pre-fader cue is unpanned: each path is the -18 dBFS tone (0.125); in phase they add to 0.25,
+                // 64 samples apart (120 degrees at 1 kHz) they would add to about 0.125
+                check (std::abs (cue - 0.25f) < 0.01f, "solo: a channel and the bus it feeds (with plugin latency) are aligned in the cue",
+                       juce::String (cue, 4) + " vs 0.25");
+            }
             e.handleMessage (0, planMsg (tonePlan (2)));
             pump (20);
         }

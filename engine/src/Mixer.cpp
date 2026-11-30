@@ -264,23 +264,29 @@ void Mixer::prepare (double sr, int block, int, int)
     sampleRate = sr;
     maxBlock = juce::jmax (16, block);
     smoothCoef = (float) (1.0 - std::exp (-1.0 / (0.010 * sr))); // ~10 ms
+    // delay compensation covers up to 1 s of plugin latency (lookahead limiters, linear-phase EQs,
+    // noise reduction can add hundreds of ms); mid-rack send taps keep the smaller 16k lines
+    pdcCap = juce::jmax (16000, (int) sr);
+    const int pdcLen = pdcCap + 1;
     for (auto& c : ch)
     {
         c.phase = 0; // test tone starts again from zero phase (the same render every time)
         for (auto& d : c.delay) d.prepare ((int) sr + 1); // up to 1 s channel delay
-        for (auto& d : c.pdc) d.prepare (16384);          // plugin delay compensation
+        for (auto& d : c.pdc) d.prepare (pdcLen);         // plugin delay compensation
         for (auto& side : c.tapPdc)
             for (auto& d : side) d.prepare (16384);
     }
     for (auto& b : bus)
     {
         for (auto& d : b.delay) d.prepare ((int) sr + 1);
-        for (auto& d : b.chanPdc) d.prepare (16384);
-        for (auto& d : b.outPdc) d.prepare (16384);
-        for (auto& d : b.preLine) d.prepare (16384);
-        for (auto& d : b.postLine) d.prepare (16384);
+        for (auto& d : b.chanPdc) d.prepare (pdcLen);
+        for (auto& d : b.outPdc) d.prepare (pdcLen);
+        for (auto& d : b.preLine) d.prepare (pdcLen);
+        for (auto& d : b.postLine) d.prepare (pdcLen);
+        for (auto& d : b.cuePdc) d.prepare (pdcLen);
     }
-    for (auto& d : mainDirectPdc) d.prepare (16384);
+    for (auto& d : mainDirectPdc) d.prepare (pdcLen);
+    for (auto& d : cueDirectPdc) d.prepare (pdcLen);
     for (auto& d : mainDelay) d.prepare ((int) (2 * sr) + 1); // lip-sync up to 2 s
     chanBuf.setSize (kNumChannels * 2, maxBlock);
     tapBuf.setSize (kNumChannels * 2 * kMaxInserts, maxBlock);
@@ -446,21 +452,23 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                 if (r.insert) chanLat[c] += r.insert->getLatency();
             maxLat = juce::jmax (maxLat, chanLat[c]);
         }
-        maxLat = juce::jmin (maxLat, 16000);
+        const int chanWanted = maxLat;
+        maxLat = juce::jmin (maxLat, pdcCap);
 
         // delay compensation through the bus tree: every path into a bus (and into Main LR)
         // arrives at the same time, whatever plugins sit on the buses along the way
         int* inLat = blockInLat.data();
         int outLat[kNumBuses];
         for (int b = 0; b < kNumBuses; ++b) inLat[b] = maxLat;
-        int mainIn = maxLat;
+        int mainIn = maxLat, wanted = chanWanted;
         for (int oi = 0; oi < kNumBuses; ++oi)
         {
             const int b = plan->busOrder[(size_t) oi];
             int lat = 0;
             for (auto& r : plan->buses[(size_t) b].inserts)
                 if (r.insert) lat += r.insert->getLatency();
-            outLat[b] = juce::jmin (inLat[b] + lat, 16000);
+            wanted = juce::jmax (wanted, inLat[b] + lat);
+            outLat[b] = juce::jmin (inLat[b] + lat, pdcCap);
             const int t = plan->buses[(size_t) b].to;
             if (t >= 0) inLat[t] = juce::jmax (inLat[t], outLat[b]);
             else if (t == -2) mainIn = juce::jmax (mainIn, outLat[b]);
@@ -469,6 +477,7 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                     if (plan->buses[(size_t) b].sendGain[(size_t) x] > 0) inLat[x] = juce::jmax (inLat[x], outLat[b]);
         }
         pdcSamples.store (mainIn, std::memory_order_relaxed);
+        pdcWanted.store (wanted, std::memory_order_relaxed);
 
         busBuf.clear (0, n);
         busFeed.clear (0, n);
@@ -586,6 +595,11 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
             meters[(size_t) c].raise (peakL, peakR);
         }
 
+        // the channels' cue (PFL / AFL) lined up with the buses' cue: a soloed channel and the bus
+        // it feeds arrive together, as they do in Main LR
+        if (const int cd = mainIn - maxLat; cd > 0)
+            for (int i = 0; i < n; ++i) { cueL[i] = cueDirectPdc[0].run (cueL[i], cd); cueR[i] = cueDirectPdc[1].run (cueR[i], cd); }
+
         // ------------------------------------------------------------ talkback
         if (plan->talkbackGain > 0 && plan->talkbackInput >= 0 && plan->talkbackInput < ni && inPtrs[plan->talkbackInput])
             for (int b = 0; b < kNumBuses; ++b)
@@ -657,17 +671,21 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
             st.cuePre.set (bp.cuePre);
             st.cuePost.set (bp.cuePost);
             float pl = 0, pr = 0;
+            // its cue reaches the cue bus delayed by what the slowest path into Main LR adds after it
+            const int cueDelay = juce::jlimit (0, pdcCap, mainIn - outLat[b]);
             for (int i = 0; i < n; ++i)
             {
                 const float cpre = st.cuePre.next (k);
-                cueL[i] += lr[0][i] * cpre;
-                cueR[i] += lr[1][i] * cpre;
+                float qL = lr[0][i] * cpre, qR = lr[1][i] * cpre;
                 const float g = st.out.next (k);
                 lr[0][i] *= g;
                 lr[1][i] *= g;
                 const float cpost = st.cuePost.next (k);
-                cueL[i] += lr[0][i] * cpost;
-                cueR[i] += lr[1][i] * cpost;
+                qL += lr[0][i] * cpost;
+                qR += lr[1][i] * cpost;
+                if (cueDelay > 0) { qL = st.cuePdc[0].run (qL, cueDelay); qR = st.cuePdc[1].run (qR, cueDelay); }
+                cueL[i] += qL;
+                cueR[i] += qR;
                 pl = juce::jmax (pl, std::abs (lr[0][i]));
                 pr = juce::jmax (pr, std::abs (lr[1][i]));
             }
@@ -684,7 +702,7 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                     if (bp.sendGain[(size_t) t] > 0 || sm.cur > 1.0e-6f)
                     {
                         tgt[nt] = t;
-                        tdel[nt++] = juce::jlimit (0, 16000, inLat[t] - outLat[b]);
+                        tdel[nt++] = juce::jlimit (0, pdcCap, inLat[t] - outLat[b]);
                     }
                     else sm.cur = 0;
                 }
@@ -715,7 +733,7 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
             if (bp.to != -1)
             {
                 const int target = bp.to == -2 ? mainIn : inLat[bp.to];
-                const int od = juce::jlimit (0, 16000, target - outLat[b]);
+                const int od = juce::jlimit (0, pdcCap, target - outLat[b]);
                 for (int side = 0; side < 2; ++side)
                 {
                     float* dst = bp.to == -2 ? mainFromBuses.getWritePointer (side) : busFeed.getWritePointer (bp.to * 2 + side);

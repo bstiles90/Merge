@@ -38,6 +38,8 @@ export function chipState(
       level: 'bad',
       title: `The audio has been stuck for ${Math.round(perf.stuckMs / 1000)} s${perf.stuckIn ? ` inside ${perf.stuckIn}` : ''}: nothing plays and the playhead can't move. Quit Merge; when it opens again it offers to switch that plugin off.`,
     };
+  if (perf.pdc !== undefined && perf.pdcCap && perf.pdc > perf.pdcCap)
+    return { text: 'PDC OVER LIMIT', level: 'bad', title: 'The plugins need more delay compensation than Merge can line up: paths through the slowest plugins are out of time. See the Performance panel for which plugins.' };
   if (perf.noBlocks)
     return { text: 'NO AUDIO FROM DEVICE', level: 'bad', title: 'The audio interface is open but asked Merge for no audio in the last second: nothing plays and the playhead cannot move. Try another device or buffer size in Audio settings.' };
   const text = `DSP ${Math.round(perf.load * 100)}%${perf.threads && perf.threads > 1 ? ` · ${perf.threads} cores` : ''}`;

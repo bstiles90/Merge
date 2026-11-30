@@ -186,6 +186,8 @@ private:
         std::array<Delay, 2> chanPdc, outPdc;
         // bus-to-bus sends: the bus before and after its fader, tapped at each target's delay
         std::array<Delay, 2> preLine, postLine;
+        // its cue (PFL / AFL) delayed to line up with the other cue sources
+        std::array<Delay, 2> cuePdc;
         std::array<Smooth, kNumBuses> sends;
     };
 
@@ -275,6 +277,15 @@ private:
     std::array<BusState, kNumBuses> bus;
     std::array<Delay, 2> mainDelay;
     std::array<Delay, 2> mainDirectPdc; // channels straight to Main LR, aligned with bus paths
+    std::array<Delay, 2> cueDirectPdc;  // channels' cue, aligned with the buses' cue
+    /** Longest plugin delay the compensation can cover (samples): 1 s at the device rate. */
+    int pdcCap = 16000;
+public:
+    /** The plugin delay the show needs (samples, uncapped) and the most the mixer covers: over the
+        cap, paths through the slowest plugins are no longer lined up. */
+    std::atomic<int> pdcWanted { 0 };
+    int getPdcCap() const noexcept { return pdcCap; }
+private:
     Smooth mainOut, monGain;
     TruePeakDetector outTp[2];
 
