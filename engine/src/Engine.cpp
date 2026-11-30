@@ -1,5 +1,6 @@
 #include "Edition.h"
 #include "Engine.h"
+#include <algorithm>
 #include <iostream>
 #if JUCE_MAC
  #include <sys/sysctl.h>
@@ -427,7 +428,7 @@ void Engine::reportPerformance()
     const auto costs = plugins.takeCosts (1.0);
     {
         juce::Array<juce::var> top;
-        for (size_t i = 0; i < juce::jmin<size_t> (8, costs.size()); ++i)
+        for (size_t i = 0; i < std::min<size_t> (8, costs.size()); ++i)
             top.add (arr ({ costs[i].name, costs[i].strip, std::round (costs[i].share * 1000.0) / 1000.0 }));
         perf.getDynamicObject()->setProperty ("top", top);
     }
@@ -437,7 +438,7 @@ void Engine::reportPerformance()
     {
         topLogTick = 0;
         juce::String line = "[cpu] heaviest plugins (one core = 100%):";
-        for (size_t i = 0; i < juce::jmin<size_t> (8, costs.size()); ++i)
+        for (size_t i = 0; i < std::min<size_t> (8, costs.size()); ++i)
             line << " " << costs[i].name << " on " << costs[i].strip << " " << juce::roundToInt (costs[i].share * 100) << "%;";
         std::cout << line << std::endl;
         juce::String pl = "[cpu] critical path " + juce::String (juce::roundToInt ((double) path["share"] * 100)) + "% of one core:";
