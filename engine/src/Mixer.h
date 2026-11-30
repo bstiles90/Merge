@@ -113,6 +113,14 @@ public:
     /** Diagnostics: channel strips processed by each thread ([0] = the audio thread) since the last
         call, and the slowest worker wake-up (ms) in that time. */
     std::vector<int> takeStripsPerThread();
+    /** Multi-core stall guard: the channel whose plugins stalled on a worker (-1 = none) since the
+        last call. When it happens the mixer goes back to one thread until prepared again. */
+    int takeStalledStrip() noexcept { return stalledStrip.exchange (-1); }
+    bool parallelSwitchedOff() const noexcept { return parallelOff.load(); }
+    std::atomic<int> stalledStrip { -1 }, stuckStrips { 0 };
+    std::atomic<bool> parallelOff { false };
+    /** A strip still on a worker after this long is left out (silent) and multi-core switches off. */
+    static constexpr double kStallSeconds = 0.25;
     double takeWorstWakeMs();
     /** Message thread: the audio device's workgroup (macOS): worker threads join it, so they are
         scheduled like the audio thread itself (on the performance cores). */
@@ -208,6 +216,16 @@ private:
         compensation, send taps. Touches only that channel's state: safe on any thread. */
     void processChannelStrip (int c, Scratch& sc) noexcept;
     std::array<bool, kNumChannels> stripActive {};
+    std::array<bool, kNumChannels> stripReady {};
+    // multi-core claims (see Mixer.cpp): (block generation << 1) | busy, per strip
+    std::array<std::atomic<uint32_t>, kNumChannels> stripState {};
+    std::array<std::atomic<bool>, kNumChannels> stripStuck {};
+    std::atomic<uint32_t> openGen { 0 };
+    uint32_t blockGen = 0;
+    bool claimStrip (int c, uint32_t gen) noexcept;
+    bool runStrip (int c, uint32_t gen, int thread) noexcept;
+    /** A strip still on a worker after this long is left out (silent) and multi-core switches off. */
+
 
     class Pool;
     std::unique_ptr<Pool> pool;

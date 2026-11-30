@@ -106,6 +106,15 @@ function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
               </select>
               <div className="hint engine-note">Changing these restarts the audio device for a moment: do it before the service, not during.</div>
               {native.perf && (
+                <button
+                  className={'menu-item' + (native.perf.multicore ? ' on' : '')}
+                  title="Process channels on several CPU cores (beta). The audio device restarts for a moment when you change this."
+                  onClick={() => sendNative({ type: 'engine.multicore', on: !native.perf!.multicore })}
+                >
+                  {native.perf.multicore ? '✓ ' : ''}Multi-core processing (beta){native.perf.stalledOff ? ' — paused after a stall' : ''}
+                </button>
+              )}
+              {native.perf && (
                 <div className="show-menu-info" title="Measured every second. Load: time the engine needs for each audio block, against the time it has (over 100% = a dropout). Disk: tracks whose audio wasn't read from disk in time.">
                   <div className="menu-label">Performance (last second)</div>
                   <div>

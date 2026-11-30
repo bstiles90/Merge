@@ -75,7 +75,7 @@ interface NativeState {
   blacklisted: string[];
   pdc: number;
   /** audio performance over the last second (engine): load = time used / time available per block */
-  perf?: { load: number; peak: number; late: number; disk: number; xruns: number; playing: boolean; threads?: number };
+  perf?: { load: number; peak: number; late: number; disk: number; xruns: number; playing: boolean; threads?: number; multicore?: boolean; stalledOff?: boolean };
   inserts: Record<string, NativeInsert>;
   /** show file on disk (embedded app) */
   showPath?: string;
@@ -429,8 +429,13 @@ function onMessage(m: any) {
       break;
     }
     case 'perf':
-      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads } });
+      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads, multicore: m.multicore, stalledOff: m.stalledOff } });
       break;
+    case 'mix.stalled': {
+      const ch = useConsole.getState().channels[m.channel];
+      useNative.setState({ notice: `Multi-core switched off: the plugins on ${ch?.name ? `"${ch.name}"` : `channel ${m.channel + 1}`} stalled on a worker thread. That channel was left out while it was stuck; everything else kept playing. Turn multi-core back on in the engine menu to try again.` });
+      break;
+    }
     case 'intel.saved':
       useNative.setState({ notice: m.ok ? `Saved ${m.name}` : `Could not save ${m.name}` });
       break;

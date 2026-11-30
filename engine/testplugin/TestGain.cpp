@@ -1,5 +1,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
+#if JUCE_MAC || JUCE_LINUX
+ #include <pthread.h>
+#endif
 
 // Minimal effect used to verify hosting: a gain parameter (dB) and a fixed
 // reported latency so plugin delay compensation can be exercised.
@@ -33,6 +36,7 @@ public:
     {
         // test hook: MERGE_TEST_PLUGIN_BURN_US = CPU time to spend per block, like a heavy plugin
         burnUs = juce::SystemStats::getEnvironmentVariable ("MERGE_TEST_PLUGIN_BURN_US", "0").getIntValue();
+        stallMs = juce::SystemStats::getEnvironmentVariable ("MERGE_TEST_PLUGIN_STALL_MS", "0").getIntValue();
         const int ch = getTotalNumInputChannels();
         delay.setSize (ch, 64);
         delay.clear();
@@ -58,6 +62,11 @@ public:
             }
         }
         pos = (pos + n) % 64;
+        // test hook: MERGE_TEST_PLUGIN_STALL_MS = stall once, the first time any instance runs on a
+        // Merge worker thread (a plugin that hangs off the audio thread)
+        stallMs = std::atoi (std::getenv ("MERGE_TEST_PLUGIN_STALL_MS") ? std::getenv ("MERGE_TEST_PLUGIN_STALL_MS") : "0");
+        if (stallMs > 0)
+            if (onMergeWorkerThread() && ! stalledOnce().exchange (true)) juce::Thread::sleep (stallMs);
         if (burnUs > 0)
         {
             const auto until = juce::Time::getHighResolutionTicks() + juce::Time::secondsToHighResolutionTicks (burnUs * 1.0e-6);
@@ -65,7 +74,19 @@ public:
             while (juce::Time::getHighResolutionTicks() < until) x = x * 1.0000001 + 1.0e-9;
         }
     }
-    int burnUs = 0;
+    int burnUs = 0, stallMs = 0;
+    static std::atomic<bool>& stalledOnce() { static std::atomic<bool> b { false }; return b; }
+    /** The OS thread name (this plugin has its own JUCE, which doesn't know the host's threads). */
+    static bool onMergeWorkerThread()
+    {
+       #if JUCE_MAC || JUCE_LINUX
+        char name[64] = {};
+        pthread_getname_np (pthread_self(), name, sizeof (name));
+        return juce::String (name).startsWith ("Merge mix");
+       #else
+        return false;
+       #endif
+    }
 
     juce::AudioProcessorEditor* createEditor() override { return new juce::GenericAudioProcessorEditor (*this); }
     bool hasEditor() const override { return true; }

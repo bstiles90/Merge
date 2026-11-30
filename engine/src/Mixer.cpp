@@ -98,7 +98,7 @@ void LoudnessMeter::finishBlock() noexcept
 class Mixer::Pool
 {
 public:
-    Pool (int workers, double sampleRate, int block)
+    Pool (Mixer& m, int workers, double sampleRate, int block) : mixer (m)
     {
         for (int i = 0; i < workers; ++i)
         {
@@ -126,22 +126,34 @@ public:
     std::array<std::atomic<int>, 17> perThread {};
     std::atomic<double> worstWakeMs { 0 };
 
-    /** Audio thread: run fn (ctx, item, thread) for items 0..count-1 on this thread and the workers. */
-    void run (int count, void (*fn) (void*, int, int), void* ctx) noexcept
+    /** Audio thread: offer strips 0..count-1 of block generation `gen` to the workers. */
+    void open (int count, uint32_t gen) noexcept
     {
         startTicks.store (juce::Time::getHighResolutionTicks(), std::memory_order_relaxed);
-        job = fn;
-        jobCtx = ctx;
         total.store (count, std::memory_order_relaxed);
-        done.store (0, std::memory_order_relaxed);
-        next.store (0, std::memory_order_release); // workers can't take an item before this
+        ticket.store ((uint64_t) gen << 32, std::memory_order_release); // after the block data is written
         for (auto& w : list) w->go.signal();
-        work (0);
-        while (done.load (std::memory_order_acquire) < count)
-            std::this_thread::yield();
+    }
+    /** Audio thread: no more strips for this block. */
+    void close() noexcept { ticket.store (kClosed, std::memory_order_release); }
+
+    /** Take strips until the block runs out (audio thread: thread 0). A strip is only processed
+        if this thread wins its claim for the current block, so nothing runs twice. */
+    void work (int thread) noexcept
+    {
+        for (;;)
+        {
+            const uint64_t t = ticket.fetch_add (1, std::memory_order_acq_rel);
+            const auto index = (uint32_t) t;
+            if (index >= (uint32_t) total.load (std::memory_order_relaxed)) break;
+            const auto gen = (uint32_t) (t >> 32);
+            if (mixer.claimStrip ((int) index, gen) && mixer.runStrip ((int) index, gen, thread))
+                perThread[(size_t) juce::jmin (thread, 16)].fetch_add (1, std::memory_order_relaxed);
+        }
     }
 
 private:
+    static constexpr uint64_t kClosed = 0x80000000u; // index far past any block
     struct Worker : juce::Thread
     {
         Worker (Pool& p, int i) : juce::Thread ("Merge mix " + juce::String (i)), pool (p), id (i) {}
@@ -174,30 +186,45 @@ private:
         juce::WaitableEvent go;
     };
 
-    void work (int thread) noexcept
-    {
-        int i;
-        while ((i = next.fetch_add (1, std::memory_order_acq_rel)) < total.load (std::memory_order_relaxed))
-        {
-            job (jobCtx, i, thread);
-            perThread[(size_t) juce::jmin (thread, 16)].fetch_add (1, std::memory_order_relaxed);
-            done.fetch_add (1, std::memory_order_acq_rel);
-        }
-    }
-
+    Mixer& mixer;
     std::vector<std::unique_ptr<Worker>> list;
-    std::atomic<int> next { 1 << 30 }, total { 0 }, done { 0 };
+    std::atomic<uint64_t> ticket { kClosed };
+    std::atomic<int> total { 0 };
     std::atomic<juce::int64> startTicks { 0 };
-    void (*job) (void*, int, int) = nullptr;
-    void* jobCtx = nullptr;
     juce::SpinLock wgLock;
     juce::AudioWorkgroup workgroup;
     std::atomic<int> wgGeneration { 0 };
 };
 
+// ---- strip claims: stripState[c] = (block generation << 1) | busy. Generations only grow, so a
+// claim succeeds only for a newer block than the strip's last one, and never while it's busy.
+bool Mixer::claimStrip (int c, uint32_t gen) noexcept
+{
+    auto& st = stripState[(size_t) c];
+    uint32_t s = st.load (std::memory_order_acquire);
+    if ((s & 1u) != 0 || (s >> 1) >= gen) return false;
+    return st.compare_exchange_strong (s, (gen << 1) | 1u, std::memory_order_acq_rel);
+}
+
+bool Mixer::runStrip (int c, uint32_t gen, int thread) noexcept
+{
+    auto& st = stripState[(size_t) c];
+    if (openGen.load (std::memory_order_acquire) != gen)
+    {
+        // a worker that woke too late for its block: give the strip back untouched
+        st.store ((gen - 1) << 1, std::memory_order_release);
+        return false;
+    }
+    processChannelStrip (c, scratch[(size_t) thread]);
+    st.store (gen << 1, std::memory_order_release);
+    if (stripStuck[(size_t) c].exchange (false, std::memory_order_acq_rel))
+        stuckStrips.fetch_sub (1, std::memory_order_acq_rel); // a stalled strip came back
+    return true;
+}
+
 Mixer::Mixer() = default;
 
-int Mixer::getThreads() const noexcept { return 1 + (pool ? pool->numWorkers() : 0); }
+int Mixer::getThreads() const noexcept { return pool && ! parallelOff.load() ? 1 + pool->numWorkers() : 1; }
 
 std::vector<int> Mixer::takeStripsPerThread()
 {
@@ -253,9 +280,16 @@ void Mixer::prepare (double sr, int block, int, int)
     busPre.setSize (2, maxBlock);
     // threads for the channel strips (the audio thread + workers), each with its own scratch
     pool.reset();
+    for (auto& st : stripState) st.store (0);
+    for (auto& st : stripStuck) st.store (false);
+    stuckStrips.store (0);
+    stalledStrip.store (-1);
+    parallelOff.store (false);
+    blockGen = 0;
+    openGen.store (0);
     if (wantedThreads > 1)
     {
-        pool = std::make_unique<Pool> (wantedThreads - 1, sr, maxBlock);
+        pool = std::make_unique<Pool> (*this, wantedThreads - 1, sr, maxBlock);
         pool->setWorkgroup (deviceWorkgroup);
     }
     scratch.resize ((size_t) wantedThreads);
@@ -291,6 +325,8 @@ void Mixer::setPlan (std::unique_ptr<MixPlan> plan)
 
 void Mixer::collectGarbage()
 {
+    // a strip stalled on a worker may still be inside an old plan's plugins: keep every plan until it's back
+    if (stuckStrips.load() > 0) return;
     const auto done = blocksDone.load();
     const bool idle = ! running.load();
     retired.erase (std::remove_if (retired.begin(), retired.end(), [&] (auto& r) {
@@ -437,18 +473,53 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
         block.rolling = rolling;
         block.rec = rec;
         block.chanLat = chanLat;
-        if (pool)
-            pool->run (kNumChannels, [] (void* self, int c, int thread) {
-                auto& m = *static_cast<Mixer*> (self);
-                m.processChannelStrip (c, m.scratch[(size_t) thread]);
-            }, this);
-        else
-            for (int c = 0; c < kNumChannels; ++c) processChannelStrip (c, scratch[0]);
+        // a new generation for this block; claims for older blocks can no longer succeed
+        blockGen = (blockGen + 1) & 0x7fffffffu;
+        if (blockGen == 0) blockGen = 1;
+        const uint32_t gen = blockGen;
+        openGen.store (gen, std::memory_order_release);
+        const bool parallel = pool != nullptr && ! parallelOff.load (std::memory_order_relaxed);
+        if (parallel)
+        {
+            pool->open (kNumChannels, gen);
+            pool->work (0);
+        }
+        // anything nobody took (and everything, on one thread)
+        for (int c = 0; c < kNumChannels; ++c)
+            if (claimStrip (c, gen)) runStrip (c, gen, 0);
+        if (parallel)
+        {
+            // wait for the strips workers are still on; a strip that doesn't finish in time is
+            // left out of this block (silent) instead of freezing the whole console
+            const auto deadline = juce::Time::getHighResolutionTicks() + juce::Time::secondsToHighResolutionTicks (kStallSeconds);
+            for (int c = 0; c < kNumChannels; ++c)
+            {
+                for (;;)
+                {
+                    const uint32_t s = stripState[(size_t) c].load (std::memory_order_acquire);
+                    if (s == (gen << 1)) break;                                         // done
+                    if ((s & 1u) == 0) { if (claimStrip (c, gen)) runStrip (c, gen, 0); continue; } // given back
+                    if ((s >> 1) != gen) break;                                         // still stuck from an earlier block
+                    if (juce::Time::getHighResolutionTicks() > deadline)
+                    {
+                        if (! stripStuck[(size_t) c].exchange (true, std::memory_order_acq_rel))
+                            stuckStrips.fetch_add (1, std::memory_order_acq_rel);
+                        stalledStrip.store (c, std::memory_order_relaxed);
+                        parallelOff.store (true, std::memory_order_relaxed); // back to one thread
+                        break;
+                    }
+                    std::this_thread::yield();
+                }
+            }
+            pool->close();
+        }
+        for (int c = 0; c < kNumChannels; ++c)
+            stripReady[(size_t) c] = stripState[(size_t) c].load (std::memory_order_acquire) == (gen << 1) && stripActive[(size_t) c];
 
         // phase 2 (audio thread, channel order as always): sum the strips into Main LR, cue and buses
         for (int c = 0; c < kNumChannels; ++c)
         {
-            if (! stripActive[(size_t) c]) continue;
+            if (! stripReady[(size_t) c]) continue;
             auto& st = ch[(size_t) c];
             const auto& cp = plan->channels[(size_t) c];
             const bool stereo = cp.stereo;

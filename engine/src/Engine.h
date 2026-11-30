@@ -106,6 +106,8 @@ private:
     double perfSampleRate = 48000;
     int perfTick = 0, perfLastXruns = -1;
     void reportPerformance();
+    static bool multicoreSetting();
+    void setMulticore (bool on);
     juce::ThreadPool jobs { 2 };                       // waveform overviews
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 };

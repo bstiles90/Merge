@@ -40,20 +40,45 @@ void VirtualDevice::run()
 /** How many threads process channel strips. Merge Intelligence Beta: several (the plugin racks of a
     big show need more than one core); Merge: one, as before, until multi-core has been through a
     rehearsal. MERGE_THREADS overrides either (1 = single thread). */
-static int channelThreads()
+/** Engine settings that belong to this computer (multi-core on / off). */
+static juce::PropertiesFile& engineSettings()
+{
+    static juce::PropertiesFile props ([] {
+        juce::PropertiesFile::Options o;
+        o.applicationName = "engine";
+        o.folderName = MERGE_DATA_FOLDER;
+        o.filenameSuffix = ".settings";
+        o.osxLibrarySubFolder = "Application Support";
+        return o;
+    }());
+    return props;
+}
+
+/** Threads for the channel strips: one unless multi-core is switched on in the engine menu (off by
+    default until it has been through a rehearsal). MERGE_THREADS overrides (1 = single thread). */
+static int channelThreads (bool multicore)
 {
     const auto env = juce::SystemStats::getEnvironmentVariable ("MERGE_THREADS", {});
     if (env.isNotEmpty()) return juce::jlimit (1, 16, env.getIntValue());
-   #if MERGE_INTELLIGENCE
-    return juce::jlimit (1, 8, juce::SystemStats::getNumPhysicalCpus() - 2);
-   #else
-    return 1;
-   #endif
+    return multicore ? juce::jlimit (2, 8, juce::SystemStats::getNumPhysicalCpus() - 2) : 1;
+}
+
+bool Engine::multicoreSetting() { return engineSettings().getBoolValue ("multicore", false); }
+
+void Engine::setMulticore (bool on)
+{
+    engineSettings().setValue ("multicore", on);
+    engineSettings().saveIfNeeded();
+    mix.setThreads (channelThreads (on));
+    std::cout << "[engine] multi-core " << (on ? "on" : "off") << " (" << channelThreads (on) << " thread(s))" << std::endl;
+    // the mixer takes its threads when it's prepared: restart the audio device (or the virtual one)
+    if (virtualDevice) { virtualDevice.reset(); startVirtual(); }
+    else if (devices.getCurrentAudioDevice() != nullptr) { devices.closeAudioDevice(); devices.restartLastAudioDevice(); }
 }
 
 Engine::Engine()
 {
-    mix.setThreads (channelThreads());
+    mix.setThreads (channelThreads (multicoreSetting()));
     plugins.send = [this] (const juce::var& m) { send (m); };
     midi.send = [this] (const juce::var& m) { send (m); };
     midi.net = &netMidi;
@@ -175,6 +200,13 @@ void Engine::reportPerformance()
     const double avg = blocks ? perfLoadSum.exchange (0) / blocks : 0, peak = perfLoadPeak.exchange (0);
     const int overruns = perfOverruns.exchange (0);
     const int disk = (int) mix.diskMisses.exchange (0);
+    if (const int stalled = mix.takeStalledStrip(); stalled >= 0)
+    {
+        // a channel's plugins stalled on a worker thread: it was left out and the mixer is back on one thread
+        std::cout << "[mix] channel " << (stalled + 1) << " stalled on a worker thread (over "
+                  << juce::roundToInt (Mixer::kStallSeconds * 1000) << " ms): multi-core switched off" << std::endl;
+        send (obj ({ { "type", "mix.stalled" }, { "channel", stalled } }));
+    }
     int xruns = 0;
     if (auto* d = devices.getCurrentAudioDevice())
         if (const int total = d->getXRunCount(); total >= 0)
@@ -188,7 +220,8 @@ void Engine::reportPerformance()
                   << overruns << " late block(s), " << disk << " disk miss(es), " << xruns << " device dropout(s)"
                   << ", " << mix.getThreads() << " thread(s)" << (playing ? " (playing)" : "") << std::endl;
     send (obj ({ { "type", "perf" }, { "load", round3 (avg) }, { "peak", round3 (peak) }, { "late", overruns },
-                 { "disk", disk }, { "xruns", xruns }, { "playing", playing }, { "threads", mix.getThreads() } }));
+                 { "disk", disk }, { "xruns", xruns }, { "playing", playing }, { "threads", mix.getThreads() },
+                 { "multicore", multicoreSetting() }, { "stalledOff", mix.parallelSwitchedOff() } }));
 }
 
 void Engine::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -297,6 +330,7 @@ void Engine::handleMessage (int clientId, const juce::String& text)
     }
     else if (type == "device.set") setDevice (msg);
     else if (type == "loudness.reset") mix.loudness.reset();
+    else if (type == "engine.multicore") setMulticore ((bool) msg["on"]);
     else if (type.startsWith ("show.") || type == "logic.open" || type == "media.import" || type == "intel.save") handleShowMessage (clientId, type, msg); // file dialogs
     else if (type == "transport") handleTransport (clientId, msg);
     else if (type == "media.peaks")

@@ -886,6 +886,41 @@ void testPluginHosting (const juce::String& pluginPath)
         e.mixer().prepare (kSr, kBlock, 0, 4);
         setEnv ("MERGE_TEST_PLUGIN_BURN_US", nullptr);
         const juce::String detail = juce::String (serial, 2) + " ms per block on 1 thread, " + juce::String (parallel, 2) + " ms on " + juce::String (cores);
+
+        // a plugin that stalls on a worker must not freeze the console (the stall guard).
+        // The test plugin recognises Merge's workers by OS thread name (macOS / Linux).
+       #if JUCE_MAC || JUCE_LINUX
+        if (cores >= 2)
+        {
+            setEnv ("MERGE_TEST_PLUGIN_BURN_US", nullptr);
+            setEnv ("MERGE_TEST_PLUGIN_STALL_MS", "1500");
+            e.mixer().setThreads (cores);
+            e.mixer().prepare (kSr, kBlock, 0, 4);
+            e.handleMessage (0, planMsg (plan));
+            pump (20);
+            juce::AudioBuffer<float> out (4, kBlock);
+            double worstMs = 0;
+            float level = 0;
+            int stalled = -1;
+            for (int b = 0; b < 60; ++b)
+            {
+                const auto t0 = juce::Time::getHighResolutionTicks();
+                e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
+                worstMs = juce::jmax (worstMs, juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1000.0);
+                if (b > 40) level = juce::jmax (level, out.getMagnitude (0, 0, kBlock));
+                if (const int st = e.mixer().takeStalledStrip(); st >= 0) stalled = st;
+            }
+            check (worstMs < 700 && stalled >= 0 && e.mixer().parallelSwitchedOff() && level > 0.01f,
+                   "a plugin stalling on a worker can't freeze the mix (channel left out, back to one thread)",
+                   "longest block " + juce::String (worstMs, 0) + " ms, stalled channel " + juce::String (stalled + 1) + ", level " + juce::String (level, 3));
+            pump (1700); // the stalled plugin returns
+            for (int b = 0; b < 10; ++b) e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
+            check (e.mixer().stuckStrips.load() == 0, "the stalled channel plays again once its plugin returns");
+            setEnv ("MERGE_TEST_PLUGIN_STALL_MS", nullptr);
+            e.mixer().setThreads (1);
+            e.mixer().prepare (kSr, kBlock, 0, 4);
+        }
+       #endif
         if (cores >= 2)
             check (parallel < serial / 1.3, "plugin racks run on several cores (16 heavy channels render faster)", detail);
         else
