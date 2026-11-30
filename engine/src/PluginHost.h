@@ -72,6 +72,8 @@ private:
     juce::AudioBuffer<float> scratch;
     juce::AudioBuffer<float> bypassDelay; // keeps latency constant when bypassed (PDC stays valid)
     int bypassPos = 0;
+    juce::AudioBuffer<float> dryBuf; // this block's dry signal, delayed by the plugin's latency
+    float wetGain = 1.0f;            // 1 = the plugin's output, 0 = dry; ramps on bypass changes
     juce::MidiBuffer midi;
     std::atomic<int> latency { 0 };
 };

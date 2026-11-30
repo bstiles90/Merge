@@ -135,35 +135,48 @@ void HostedInsert::prepare (double sr, int block)
     bypassDelay.setSize (juce::jmax (stripChannels, 2), juce::jmax (1, latency.load()));
     bypassDelay.clear();
     bypassPos = 0;
+    dryBuf.setSize (juce::jmax (stripChannels, 2), block);
+    dryBuf.clear();
+    wetGain = bypass.load() ? 0.0f : 1.0f;
 }
 
 void HostedInsert::process (float* const* chans, int numChans, int n, const float* const* key, int keyChannels, float keyGain) noexcept
 {
     const int lat = latency.load();
-    if (bypass.load())
+    const int dryCh = juce::jmin (numChans, dryBuf.getNumChannels());
+    if (n > dryBuf.getNumSamples()) return; // not prepared for a block this size: leave the audio as it is
+    // the dry signal, delayed by the plugin's latency so it lines up with the plugin's output. It
+    // always runs, so switching to it (bypass, or the plugin busy being reconfigured) never plays
+    // stale audio, and a crossfade between the two never smears in time.
+    const bool line = lat > 0 && bypassDelay.getNumSamples() >= lat;
+    for (int c = 0; c < dryCh; ++c)
     {
-        // delay by the plugin latency so the strip stays time-aligned with the rest
-        if (lat > 0 && bypassDelay.getNumSamples() >= lat)
+        float* d = dryBuf.getWritePointer (c);
+        if (! line) { juce::FloatVectorOperations::copy (d, chans[c], n); continue; }
+        auto* buf = bypassDelay.getWritePointer (c);
+        int p = bypassPos;
+        for (int i = 0; i < n; ++i)
         {
-            for (int c = 0; c < juce::jmin (numChans, bypassDelay.getNumChannels()); ++c)
-            {
-                auto* line = bypassDelay.getWritePointer (c);
-                int p = bypassPos;
-                for (int i = 0; i < n; ++i)
-                {
-                    const float x = chans[c][i];
-                    chans[c][i] = line[p];
-                    line[p] = x;
-                    if (++p >= lat) p = 0;
-                }
-            }
-            bypassPos = (bypassPos + n) % lat;
+            d[i] = buf[p];
+            buf[p] = chans[c][i];
+            if (++p >= lat) p = 0;
         }
-        return;
     }
+    if (line) bypassPos = (bypassPos + n) % lat;
+
+    const bool wetWanted = ! bypass.load();
+    auto useDry = [&] { for (int c = 0; c < dryCh; ++c) juce::FloatVectorOperations::copy (chans[c], dryBuf.getReadPointer (c), n); };
+    if (! wetWanted && wetGain <= 0.0f) { useDry(); return; } // bypassed: the plugin isn't run at all
 
     const juce::ScopedTryLock lock (instance->getCallbackLock());
-    if (! lock.isLocked() || n > scratch.getNumSamples()) return; // plugin busy being reconfigured: pass through
+    if (! lock.isLocked() || n > scratch.getNumSamples())
+    {
+        // plugin busy being reconfigured (new settings, sidechain, sample rate): the dry signal, in
+        // time, for these blocks; the plugin fades back in when it returns
+        useDry();
+        wetGain = 0.0f;
+        return;
+    }
 
     for (int c = 0; c < mainChannels; ++c)
         scratch.copyFrom (c, 0, chans[juce::jmin (c, numChans - 1)], n);
@@ -199,6 +212,17 @@ void HostedInsert::process (float* const* chans, int numChans, int n, const floa
         for (int c = 0; c < numChans; ++c)
             juce::FloatVectorOperations::copy (chans[c], scratch.getReadPointer (juce::jmin (c, mainChannels - 1)), n);
     }
+    // bypass switched (or the plugin just came back): a 10 ms crossfade between plugin and dry
+    const float target = wetWanted ? 1.0f : 0.0f;
+    if (wetGain == target) return;
+    const float step = (float) (1.0 / (0.010 * juce::jmax (8000.0, preparedRate)));
+    float g = wetGain;
+    for (int i = 0; i < n; ++i)
+    {
+        g = target > g ? juce::jmin (target, g + step) : juce::jmax (target, g - step);
+        for (int c = 0; c < dryCh; ++c) chans[c][i] = chans[c][i] * g + dryBuf.getReadPointer (c)[i] * (1.0f - g);
+    }
+    wetGain = g;
 }
 
 void HostedInsert::setCrashName (const juce::String& slotId)

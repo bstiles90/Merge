@@ -1032,6 +1032,35 @@ void testPluginHosting (const juce::String& pluginPath)
                    "none " + juce::String (none, 4) + ", pre " + juce::String (pre, 4) + ", post " + juce::String (post, 4));
             check (onBus > 0.05f, "sidechain: a bus plugin keyed from a channel", juce::String (onBus, 4));
 
+            // bypass on and off while a tone plays through a plugin with latency: no click either way
+            // (the dry path is kept in time and always running; the switch crossfades over 10 ms)
+            {
+                auto bypassPlan = [&] (bool byp) {
+                    return tonePlan (1, "[{\"id\":\"bypA\",\"pluginId\":\"" + pluginId + "\",\"bypass\":" + (byp ? juce::String ("true") : juce::String ("false")) + "}]");
+                };
+                e.handleMessage (0, planMsg (bypassPlan (false)));
+                for (int i = 0; i < 300 && (e.host().numLoading() > 0 || ! e.host().find ("bypA")); ++i) pump (10);
+                e.handleMessage (0, planMsg (bypassPlan (false)));
+                pump (20);
+                juce::AudioBuffer<float> out (4, kBlock);
+                float prev = 0, worstStep = 0, normalStep = 0;
+                auto run = [&] (int blocks, float& worst) {
+                    for (int b = 0; b < blocks; ++b)
+                    {
+                        e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
+                        const float* x = out.getReadPointer (0);
+                        for (int i = 0; i < kBlock; ++i) { worst = juce::jmax (worst, std::abs (x[i] - prev)); prev = x[i]; }
+                    }
+                };
+                run (40, normalStep);                                  // the plain tone: its largest sample-to-sample step
+                e.handleMessage (0, planMsg (bypassPlan (true)));  pump (5); run (20, worstStep);
+                e.handleMessage (0, planMsg (bypassPlan (false))); pump (5); run (20, worstStep);
+                check (worstStep < normalStep * 1.5f, "bypass on and off: no click (dry kept in time, 10 ms crossfade)",
+                       juce::String (worstStep, 4) + " vs tone's own " + juce::String (normalStep, 4));
+                e.handleMessage (0, planMsg (tonePlan (2)));
+                pump (20);
+            }
+
             // solo (PFL) a channel and the bus it feeds, the bus with a 64-sample plugin: in the cue
             // they must arrive together (a 1 kHz tone summed in phase = twice the level; 64 samples
             // apart it would be about the same level as one)
