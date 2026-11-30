@@ -433,7 +433,10 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
         if (rec != nullptr && rec->startSample < 0) rec->startSample = pos; // stamped by the first block it takes
 
         // plugin delay compensation: delay every channel up to the slowest one
-        int chanLat[kNumChannels] {};
+        // per-block data the strips read lives in the mixer, not on this stack: a strip stalled on a
+        // worker can come back after this callback has returned and must still read valid memory
+        int* chanLat = blockChanLat.data();
+        std::fill (blockChanLat.begin(), blockChanLat.end(), 0);
         int maxLat = 0;
         for (int c = 0; c < kNumChannels; ++c)
         {
@@ -445,7 +448,8 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
 
         // delay compensation through the bus tree: every path into a bus (and into Main LR)
         // arrives at the same time, whatever plugins sit on the buses along the way
-        int inLat[kNumBuses], outLat[kNumBuses];
+        int* inLat = blockInLat.data();
+        int outLat[kNumBuses];
         for (int b = 0; b < kNumBuses; ++b) inLat[b] = maxLat;
         int mainIn = maxLat;
         for (int oi = 0; oi < kNumBuses; ++oi)
@@ -477,7 +481,8 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
         // ------------------------------------------------------------ channels
         // phase 1 (any thread): each strip's source, gain, delay, plugin rack, delay compensation
         block.plan = plan;
-        block.in = inPtrs;
+        std::copy (std::begin (inPtrs), std::end (inPtrs), blockIn.begin());
+        block.in = blockIn.data();
         block.numIn = ni;
         block.n = n;
         block.maxLat = maxLat;

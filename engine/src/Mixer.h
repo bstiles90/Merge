@@ -213,6 +213,10 @@ private:
         const int* chanLat = nullptr;
         const int* inLat = nullptr; // buses: delay compensation into each bus
     } block;
+    // the block's data that strips read (owned here so a stalled worker never reads a dead stack)
+    std::array<int, kNumChannels> blockChanLat {};
+    std::array<int, kNumBuses> blockInLat {};
+    std::array<const float*, 64> blockIn {};
     /** Strips: channels 0..kNumChannels-1, then bus b as kNumChannels + b. */
     static constexpr int kNumStrips = kNumChannels + kNumBuses;
     /** The bus part that may run on any thread: delay compensation, the feed from earlier buses,
