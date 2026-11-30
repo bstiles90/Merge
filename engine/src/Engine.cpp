@@ -1,6 +1,9 @@
 #include "Edition.h"
 #include "Engine.h"
 #include <iostream>
+#if JUCE_MAC
+ #include <sys/sysctl.h>
+#endif
 #include <functional>
 #include <map>
 #include <set>
@@ -59,11 +62,28 @@ static juce::PropertiesFile& engineSettings()
 
 /** Threads for the channel strips: one unless multi-core is switched on in the engine menu (off by
     default until it has been through a rehearsal). MERGE_THREADS overrides (1 = single thread). */
+/** Cores that run audio reliably: on Apple Silicon only the Performance cores (Efficiency cores
+    are slower and less predictable, as Ableton notes for Live); elsewhere the physical cores. */
+static int audioCores()
+{
+#if JUCE_MAC
+    int perf = 0;
+    size_t len = sizeof (perf);
+    if (sysctlbyname ("hw.perflevel0.physicalcpu", &perf, &len, nullptr, 0) == 0 && perf > 0)
+        return perf; // Apple Silicon: P-cores (Intel Macs have no perflevels)
+#endif
+    return juce::SystemStats::getNumPhysicalCpus();
+}
+
 static int channelThreads (bool multicore)
 {
     const auto env = juce::SystemStats::getEnvironmentVariable ("MERGE_THREADS", {});
     if (env.isNotEmpty()) return juce::jlimit (1, 16, env.getIntValue());
-    return multicore ? juce::jlimit (2, 8, juce::SystemStats::getNumPhysicalCpus() - 2) : 1;
+    // the audio thread plus workers, one per Performance core (Apple Silicon: the system and the
+    // console run on the Efficiency cores); with no P/E split leave two cores for everything else
+    const int cores = audioCores();
+    const bool split = cores < juce::SystemStats::getNumPhysicalCpus();
+    return multicore ? juce::jlimit (2, 12, split ? cores : cores - 2) : 1;
 }
 
 bool Engine::multicoreSetting() { return engineSettings().getBoolValue ("multicore", false); }
