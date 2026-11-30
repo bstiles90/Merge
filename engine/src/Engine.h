@@ -62,6 +62,9 @@ public:
         Folders are opened one level deep; the console decides where the audio goes. */
     void filesDropped (const juce::StringArray& paths, double x, double y);
 
+    /** The heaviest chain of strips that must run in order (channel -> buses -> Main LR) for a
+        plan and measured plugin costs: {share, strips: [[id, share], ...]} (public for the self-test). */
+    static juce::var criticalPath (const juce::var& plan, const std::vector<PluginHost::Cost>& costs);
     /** Start the hang watchdog (start() does this; public for the self-test). */
     void startWatchdog();
 

@@ -991,6 +991,23 @@ void testPluginHosting (const juce::String& pluginPath)
     }
 }
 
+/** The critical path: the heaviest chain that has to run in order. */
+void testCriticalPath()
+{
+    std::cout << "Critical path" << std::endl;
+    // ch1 -> bus1 -> bus3 -> main; ch2 -> bus2 -> main; ch3 -> main
+    const auto plan = juce::JSON::parse (R"({"channels":[{"main":0,"sends":[{"bus":"bus1","gain":1}]},{"main":0,"sends":[{"bus":"bus2","gain":1}]},{"main":1,"sends":[]}],
+        "buses":[{"id":"bus1","to":"bus3"},{"id":"bus2","to":"main"},{"id":"bus3","to":"main"}]})");
+    const std::vector<PluginHost::Cost> costs { { "A", "ch1", 0.10 }, { "B", "bus1", 0.20 }, { "C", "bus3", 0.15 }, { "D", "ch2", 0.30 },
+                                                { "E", "bus2", 0.30 }, { "F", "ch3", 0.50 }, { "G", "main", 0.05 } };
+    const auto p = Engine::criticalPath (plan, costs);
+    juce::StringArray ids;
+    if (auto* st = p["strips"].getArray()) for (auto& r : *st) ids.add (r[0].toString());
+    // ch2 -> bus2 -> main = 0.65 beats ch3 -> main = 0.55 and ch1 -> bus1 -> bus3 -> main = 0.50
+    check (ids.joinIntoString (">") == "ch2>bus2>main" && std::abs ((double) p["share"] - 0.65) < 1e-6,
+           "the critical path is the heaviest chain into Main LR", ids.joinIntoString (">") + " " + p["share"].toString());
+}
+
 /** A hang leaves a trace: the watchdog logs a message thread that stops responding. */
 void testHangWatchdog()
 {
@@ -1080,6 +1097,7 @@ int runSelfTest (const juce::StringArray& args)
     testPluginHosting (pluginPath);
     testWebSocketRoundTrip();
     testHangWatchdog();
+    testCriticalPath();
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURE(S)") << std::endl;
     return failures;
 }

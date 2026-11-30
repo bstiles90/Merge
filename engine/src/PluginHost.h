@@ -93,9 +93,10 @@ public:
     /** Create/remove instances so they match the plan; returns true if anything changed. */
     bool syncInserts (const std::vector<InsertSpec>& specs);
     std::shared_ptr<HostedInsert> find (const juce::String& slotId) const;
-    /** The plugins that took the most processing time since the last call, heaviest first:
-        [[name, strip, share of one core], ...] for the top `count` (and resets every plugin's count). */
-    juce::var heaviest (int count, double seconds);
+    /** Processing time per loaded plugin since the last call, as a share of one core over
+        `seconds` (resets every plugin's count): heaviest first. */
+    struct Cost { juce::String name, strip; double share = 0; };
+    std::vector<Cost> takeCosts (double seconds);
     bool setParam (const juce::String& slotId, const juce::String& paramId, float normalised);
     bool setState (const juce::String& slotId, const juce::String& base64);
     juce::String getState (const juce::String& slotId) const;

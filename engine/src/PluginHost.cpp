@@ -767,26 +767,17 @@ int PluginHost::numLoading() const
     return n;
 }
 
-juce::var PluginHost::heaviest (int count, double seconds)
+std::vector<PluginHost::Cost> PluginHost::takeCosts (double seconds)
 {
-    std::vector<std::tuple<double, juce::String, juce::String>> all;
+    std::vector<Cost> all;
     for (auto& [id, s] : slots)
         if (s.insert)
         {
             const double t = juce::Time::highResolutionTicksToSeconds (s.insert->cpuTicks.exchange (0));
-            if (t > 0) all.emplace_back (t / juce::jmax (0.001, seconds), s.insert->plugin().getName(), s.strip);
+            if (t > 0) all.push_back ({ s.insert->plugin().getName(), s.strip, t / juce::jmax (0.001, seconds) });
         }
-    std::sort (all.begin(), all.end(), [] (auto& a, auto& b) { return std::get<0> (a) > std::get<0> (b); });
-    juce::Array<juce::var> out;
-    for (int i = 0; i < juce::jmin (count, (int) all.size()); ++i)
-    {
-        juce::Array<juce::var> row;
-        row.add (std::get<1> (all[(size_t) i]));
-        row.add (std::get<2> (all[(size_t) i]));
-        row.add (std::round (std::get<0> (all[(size_t) i]) * 1000.0) / 1000.0);
-        out.add (juce::var (row));
-    }
-    return juce::var (out);
+    std::sort (all.begin(), all.end(), [] (const Cost& a, const Cost& b) { return a.share > b.share; });
+    return all;
 }
 
 std::shared_ptr<HostedInsert> PluginHost::find (const juce::String& slotId) const

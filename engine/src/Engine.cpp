@@ -1,6 +1,9 @@
 #include "Edition.h"
 #include "Engine.h"
 #include <iostream>
+#include <functional>
+#include <map>
+#include <set>
 
 namespace merge
 {
@@ -294,6 +297,63 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
     if (load > 1.0) perfOverruns.fetch_add (1, std::memory_order_relaxed);
 }
 
+/** The heaviest chain of strips that must run one after another (a channel, the buses it feeds
+    in turn, Main LR), from the routing in the last plan and the measured plugin time per strip:
+    {share, strips: [[id, share], ...]} in signal order. */
+juce::var Engine::criticalPath (const juce::var& lastPlan, const std::vector<PluginHost::Cost>& costs)
+{
+    std::map<juce::String, double> cost;
+    for (auto& c : costs) cost[c.strip] += c.share;
+    auto costOf = [&] (const juce::String& id) { auto it = cost.find (id); return it == cost.end() ? 0.0 : it->second; };
+    // feeders of each bus and of main: channel sends / main, bus outputs and bus sends
+    std::map<juce::String, juce::StringArray> feeders;
+    if (auto* chans = lastPlan["channels"].getArray())
+        for (int i = 0; i < chans->size(); ++i)
+        {
+            const auto& c = chans->getReference (i);
+            const auto id = "ch" + juce::String (i + 1);
+            if ((double) c["main"] > 0) feeders["main"].addIfNotAlreadyThere (id);
+            if (auto* sends = c["sends"].getArray())
+                for (auto& sd : *sends)
+                    if ((double) sd["gain"] > 0) feeders[sd["bus"].toString()].addIfNotAlreadyThere (id);
+        }
+    if (auto* buses = lastPlan["buses"].getArray())
+        for (auto& b : *buses)
+        {
+            const auto id = b["id"].toString();
+            if (const auto to = b["to"].toString(); to.isNotEmpty() && to != id) feeders[to].addIfNotAlreadyThere (id);
+            if (auto* sends = b["sends"].getArray())
+                for (auto& sd : *sends)
+                    if ((double) sd["gain"] > 0 && sd["bus"].toString() != id) feeders[sd["bus"].toString()].addIfNotAlreadyThere (id);
+        }
+    // longest path into each strip (memoised; a routing loop is cut)
+    std::map<juce::String, std::pair<double, juce::String>> best; // id -> (path share, previous strip)
+    std::set<juce::String> visiting;
+    std::function<double (const juce::String&)> longest = [&] (const juce::String& id) -> double {
+        if (auto it = best.find (id); it != best.end()) return it->second.first;
+        if (! visiting.insert (id).second) return 0.0;
+        double in = 0;
+        juce::String prev;
+        if (auto f = feeders.find (id); f != feeders.end())
+            for (auto& src : f->second)
+                if (const double v = longest (src); v > in) { in = v; prev = src; }
+        visiting.erase (id);
+        best[id] = { in + costOf (id), prev };
+        return in + costOf (id);
+    };
+    juce::String end = "main";
+    double share = longest ("main");
+    for (auto& [id, c] : cost) // a chain that doesn't reach Main LR (e.g. a bus only on outputs)
+        if (const double v = longest (id); v > share) { share = v; end = id; }
+    juce::Array<juce::var> strips;
+    for (juce::String id = end; id.isNotEmpty(); id = best[id].second)
+    {
+        strips.insert (0, arr ({ id, std::round (costOf (id) * 1000.0) / 1000.0 }));
+        if (strips.size() > 70) break;
+    }
+    return obj ({ { "share", std::round (share * 1000.0) / 1000.0 }, { "strips", strips } });
+}
+
 void Engine::reportPerformance()
 {
     const int blocks = perfBlocks.exchange (0);
@@ -341,16 +401,29 @@ void Engine::reportPerformance()
         std::cout << "[audio] " << (dev ? dev->getName() : juce::String ("device")) << " is delivering audio again" << std::endl;
         noBlocksLogged = false;
     }
-    // which plugins cost the most (share of one core over the last second): what to bypass or move
-    const auto top = plugins.heaviest (8, 1.0);
-    perf.getDynamicObject()->setProperty ("top", top);
-    if ((playing || avg > 1.0) && top.size() > 0 && ++topLogTick >= 5)
+    // which plugins cost the most (share of one core over the last second), and the critical path:
+    // the heaviest chain that has to run in order (channel -> buses -> Main LR). More cores can
+    // only bring the load down to that chain's share: over 100% no number of cores is enough.
+    const auto costs = plugins.takeCosts (1.0);
+    {
+        juce::Array<juce::var> top;
+        for (size_t i = 0; i < juce::jmin<size_t> (8, costs.size()); ++i)
+            top.add (arr ({ costs[i].name, costs[i].strip, std::round (costs[i].share * 1000.0) / 1000.0 }));
+        perf.getDynamicObject()->setProperty ("top", top);
+    }
+    const auto path = criticalPath (lastPlan, costs);
+    perf.getDynamicObject()->setProperty ("path", path);
+    if ((playing || avg > 1.0) && ! costs.empty() && ++topLogTick >= 5)
     {
         topLogTick = 0;
         juce::String line = "[cpu] heaviest plugins (one core = 100%):";
-        for (auto& r : *top.getArray())
-            line << " " << r[0].toString() << " on " << r[1].toString() << " " << juce::roundToInt ((double) r[2] * 100) << "%;";
+        for (size_t i = 0; i < juce::jmin<size_t> (8, costs.size()); ++i)
+            line << " " << costs[i].name << " on " << costs[i].strip << " " << juce::roundToInt (costs[i].share * 100) << "%;";
         std::cout << line << std::endl;
+        juce::String pl = "[cpu] critical path " + juce::String (juce::roundToInt ((double) path["share"] * 100)) + "% of one core:";
+        if (auto* st = path["strips"].getArray())
+            for (auto& r : *st) pl << " " << r[0].toString() << " " << juce::roundToInt ((double) r[1] * 100) << "%";
+        std::cout << pl << std::endl;
     }
     if (stuckMs > 1000)
     {

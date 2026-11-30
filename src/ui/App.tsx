@@ -187,6 +187,14 @@ function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
               <div className={native.perf.late || native.perf.disk || native.perf.xruns ? '' : 'hint'}>
                 Dropouts: {native.perf.late} late · {native.perf.disk} disk · {native.perf.xruns} device
               </div>
+              {!!native.perf.path?.strips?.length && (
+                <div title="The heaviest chain that has to run in order: a channel, the buses it feeds, Main LR. More cores can't make a block faster than this chain: over 100% means no number of cores is enough.">
+                  <div className="menu-label" style={{ marginTop: 6 }}>
+                    Critical path: <b style={native.perf.path.share > 0.9 ? { color: 'var(--mute, #e5484d)' } : undefined}>{Math.round(native.perf.path.share * 100)}%</b> of one core
+                  </div>
+                  <div className="hint">{native.perf.path.strips.map(([id, share]) => `${stripName(id)} ${Math.round(share * 100)}%`).join(' → ')}</div>
+                </div>
+              )}
               {!!native.perf.top?.length && (
                 <>
                   <div className="menu-label" style={{ marginTop: 6 }}>Heaviest plugins (one core = 100%)</div>

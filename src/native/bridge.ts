@@ -79,6 +79,9 @@ export interface NativePerf {
   stuckMs?: number;
   /** the plugins that took the most processing time last second: [name, strip, share of one core] */
   top?: [string, string, number][];
+  /** the critical path: the heaviest chain that must run in order (channel -> buses -> Main LR),
+   *  share of one core in total and per strip; more cores can't bring the load below it */
+  path?: { share: number; strips: [string, number][] };
   /** the audio device is open but asked for no audio in the last second */
   noBlocks?: boolean;
   /** the plugin it is inside, if known */
@@ -455,7 +458,7 @@ function onMessage(m: any) {
       break;
     }
     case 'perf':
-      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads, multicore: m.multicore, stalledOff: m.stalledOff, stuckMs: m.stuckMs, stuckIn: m.stuckIn, noBlocks: m.noBlocks, top: m.top, at: performance.now() } });
+      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads, multicore: m.multicore, stalledOff: m.stalledOff, stuckMs: m.stuckMs, stuckIn: m.stuckIn, noBlocks: m.noBlocks, top: m.top, path: m.path, at: performance.now() } });
       break;
     case 'mix.stalled': {
       // strips: channels 0..63, then buses as 64 + bus
