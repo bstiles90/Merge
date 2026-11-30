@@ -14,11 +14,12 @@ import { services } from '../core/services';
 import { bootEngine, useEngine } from './useEngine';
 import { useShallow } from 'zustand/react/shallow';
 import type { InsertSlot } from '../core/types';
-import { sendNative, startEmbedded, useNative } from '../native/bridge';
+import { sendNative, startEmbedded, useNative, type NativePerf } from '../native/bridge';
 import { EMBEDDED } from '../native/embedded';
 import { MultitrackImport } from './MultitrackImport';
 import { IntelligenceView } from './IntelligenceView';
 import { toggleNative } from './NativePanel';
+import { chipState, perfBadReason, perfHoldMs } from './perfChip';
 
 type Tab = 'mix' | 'timeline' | 'scenes' | 'setup' | 'io' | 'intel';
 const TABS: [Tab, string][] = [
@@ -40,9 +41,37 @@ const WORKSPACES: { id: Workspace; label: string; tabs: Tab[]; ready: boolean; a
   { id: 'record', label: 'Record', tabs: ['timeline', 'io'], ready: true, about: 'Record and play back: timeline, transport' },
 ];
 
-/** Engine status dot + sample rate; click for a quick audio menu (rate, buffer, device). */
+function usePerfChip(perf: NativePerf | undefined) {
+  const [lastBad, setLastBad] = useState<{ atMs: number; reason: string }>();
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const trackReport = (report: NativePerf | undefined) => {
+      if (!report) {
+        clearTimeout(timer);
+        setLastBad(undefined);
+        return;
+      }
+      const reason = perfBadReason(report);
+      if (!reason) return;
+      clearTimeout(timer);
+      setLastBad({ atMs: performance.now(), reason });
+      timer = setTimeout(() => setLastBad(undefined), perfHoldMs);
+    };
+    trackReport(useNative.getState().perf);
+    const unsubscribe = useNative.subscribe((st, prev) => {
+      if (st.perf !== prev.perf) trackReport(st.perf);
+    });
+    return () => {
+      unsubscribe();
+      clearTimeout(timer);
+    };
+  }, []);
+  return chipState(perf, performance.now(), lastBad?.atMs, lastBad?.reason);
+}
+
+/** Engine status and DSP chip with a quick audio menu. */
 function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
-  const native = useNative(useShallow((st) => ({ status: st.status, device: st.device, pdc: st.pdc, perf: st.perf })));
+  const native = useNative(useShallow((st) => ({ status: st.status, url: st.url, device: st.device, perf: st.perf })));
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -59,15 +88,35 @@ function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
   }, [open]);
   const d = native.device;
   const on = native.status === 'connected';
+  const chip = usePerfChip(on ? native.perf : undefined);
   const rates = d?.sampleRates?.length ? d.sampleRates : d ? [d.sampleRate] : [];
   const fmtRate = (r: number) => (r % 1000 ? `${(r / 1000).toFixed(1)}k` : `${r / 1000}k`);
   const set = (patch: object) => sendNative({ type: 'device.set', deviceType: d?.deviceType, ...patch });
   return (
     <div className="engine-wrap" ref={ref}>
-      <button className={'engine-on native' + (on ? '' : ' offline') + (open ? ' open' : '')} onClick={() => setOpen(!open)} title="Audio engine: sample rate, buffer, device">
-        <i className="eng-dot" />
-        {on ? (d ? fmtRate(d.sampleRate) : 'ON') : 'Starting…'}
-      </button>
+      {EMBEDDED ? (
+        <button className={'engine-on native' + (on ? '' : ' offline') + (open ? ' open' : '')} onClick={() => setOpen(!open)} title="Audio engine: sample rate, buffer, device" aria-haspopup="menu" aria-expanded={open}>
+          <i className="eng-dot" />
+          {on ? (d ? fmtRate(d.sampleRate) : 'ON') : 'Starting…'}
+        </button>
+      ) : (
+        <button className="engine-on native" onClick={toggleNative} title={`Native engine at ${native.url} — click to disconnect`}>
+          ● NATIVE {d ? `${d.sampleRate / 1000}k` : ''}
+        </button>
+      )}
+      {chip && (
+        <button
+          type="button"
+          className={'perf-chip' + (open ? ' open' : '')}
+          data-level={chip.level}
+          title={chip.title ?? 'Audio performance'}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {chip.text}
+        </button>
+      )}
       {open && (
         <div className="show-menu engine-menu" role="menu">
           <div className="ws-menu-title">Audio engine</div>
@@ -105,27 +154,27 @@ function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
                 ))}
               </select>
               <div className="hint engine-note">Changing these restarts the audio device for a moment: do it before the service, not during.</div>
-              {native.perf && (
-                <button
-                  className={'menu-item' + (native.perf.multicore ? ' on' : '')}
-                  title="Process channels on several CPU cores (beta). The audio device restarts for a moment when you change this."
-                  onClick={() => sendNative({ type: 'engine.multicore', on: !native.perf!.multicore })}
-                >
-                  {native.perf.multicore ? '✓ ' : ''}Multi-core processing (beta){native.perf.stalledOff ? ' — paused after a stall' : ''}
-                </button>
-              )}
-              {native.perf && (
-                <div className="show-menu-info" title="Measured every second. Load: time the engine needs for each audio block, against the time it has (over 100% = a dropout). Disk: tracks whose audio wasn't read from disk in time.">
-                  <div className="menu-label">Performance (last second)</div>
-                  <div>
-                    {native.perf.threads ? `${native.perf.threads} core${native.perf.threads === 1 ? '' : 's'} · ` : ''}Load {Math.round(native.perf.load * 100)}% · peak <b style={native.perf.peak > 1 ? { color: 'var(--mute, #e5484d)' } : undefined}>{Math.round(native.perf.peak * 100)}%</b>
-                  </div>
-                  <div className={native.perf.late || native.perf.disk || native.perf.xruns ? '' : 'hint'}>
-                    Dropouts: {native.perf.late} late · {native.perf.disk} disk · {native.perf.xruns} device
-                  </div>
-                </div>
-              )}
             </>
+          )}
+          {native.perf && (
+            <button
+              className={'menu-item' + (native.perf.multicore ? ' on' : '')}
+              title="Process channels on several CPU cores (beta). The audio device restarts for a moment when you change this."
+              onClick={() => sendNative({ type: 'engine.multicore', on: !native.perf!.multicore })}
+            >
+              {native.perf.multicore ? '✓ ' : ''}Multi-core processing (beta){native.perf.stalledOff ? ' — paused after a stall' : ''}
+            </button>
+          )}
+          {native.perf && (
+            <div className="show-menu-info" title="Measured every second. Load: time the engine needs for each audio block, against the time it has (over 100% = a dropout). Disk: tracks whose audio wasn't read from disk in time.">
+              <div className="menu-label">Performance (last second)</div>
+              <div>
+                {native.perf.threads ? `${native.perf.threads} core${native.perf.threads === 1 ? '' : 's'} · ` : ''}Load {Math.round(native.perf.load * 100)}% · peak <b style={native.perf.peak > 1 ? { color: 'var(--mute, #e5484d)' } : undefined}>{Math.round(native.perf.peak * 100)}%</b>
+              </div>
+              <div className={native.perf.late || native.perf.disk || native.perf.xruns ? '' : 'hint'}>
+                Dropouts: {native.perf.late} late · {native.perf.disk} disk · {native.perf.xruns} device
+              </div>
+            </div>
           )}
           <button className="menu-item" onClick={() => { setOpen(false); onAudioSettings(); }}>Audio settings…</button>
         </div>
@@ -266,7 +315,7 @@ export function App() {
   };
   const engine = useEngine();
   // not st.inserts: plugin updates must not redraw the whole console
-  const native = useNative(useShallow((st) => ({ status: st.status, notice: st.notice, crashed: st.crashed, showPath: st.showPath, url: st.url, device: st.device, error: st.error })));
+  const native = useNative(useShallow((st) => ({ status: st.status, notice: st.notice, crashed: st.crashed, showPath: st.showPath, error: st.error })));
   const [starting, setStarting] = useState(false);
   const [err, setErr] = useState('');
   const s = useConsole();
@@ -389,12 +438,8 @@ export function App() {
             </div>
           )}
         </div>
-        {EMBEDDED ? (
+        {EMBEDDED || native.status === 'connected' ? (
           <EngineMenu onAudioSettings={() => setTab('io')} />
-        ) : native.status === 'connected' ? (
-          <button className="engine-on native" onClick={toggleNative} title={`Native engine at ${native.url} — click to disconnect`}>
-            ● NATIVE {native.device ? `${native.device.sampleRate / 1000}k` : ''}
-          </button>
         ) : (
           <>
             {engine ? (
