@@ -2,7 +2,7 @@
 // pan, mute / PFL, and where the strip comes from and goes to.
 
 import { useEffect, useRef, useState } from 'react';
-import { channelMuteReason, busMuteReason, formatDb } from '../core/mix';
+import { channelMuteReason, busMuteReason, formatDb, soloLabel } from '../core/mix';
 import { useConsole } from '../core/store';
 import type { StripRef } from '../core/types';
 import { setStripFader } from '../control/midi';
@@ -57,7 +57,7 @@ export function StripOverview({ refr, meter = true }: { refr: StripRef; meter?: 
           </div>
           <div className="ov-buttons">
             <button className={'mute-btn' + (ch.mute ? ' on' : '') + (mr.muted && !mr.self ? ' group' : '')} onClick={() => s.dispatch({ type: 'channel.mute.toggle', args: { id: ch.id } })}>MUTE</button>
-            <button className={'tgl tgl-solo' + (ch.solo ? ' on' : '')} onClick={() => s.dispatch({ type: 'channel.solo.toggle', args: { id: ch.id } })}>{s.monitor.soloMode === 'pfl' ? 'PFL' : 'AFL'}</button>
+            <button className={'tgl tgl-solo' + (ch.solo ? ' on' : '')} onClick={() => s.dispatch({ type: 'channel.solo.toggle', args: { id: ch.id } })}>{soloLabel(s)}</button>
           </div>
           <div className="ov-flow">
             <span className="ov-label">IN</span> <b>{src}</b>
@@ -86,7 +86,7 @@ export function StripOverview({ refr, meter = true }: { refr: StripRef; meter?: 
           </div>
           <div className="ov-buttons">
             <button className={'mute-btn' + (b.mute ? ' on' : '') + (mr.muted && !mr.self ? ' group' : '')} onClick={() => s.dispatch({ type: 'bus.mute.toggle', args: { id: b.id } })}>MUTE</button>
-            <button className={'tgl tgl-solo' + (b.solo ? ' on' : '')} onClick={() => s.updateBus(b.id, { solo: !b.solo })}>{s.monitor.soloMode === 'pfl' ? 'PFL' : 'AFL'}</button>
+            <button className={'tgl tgl-solo' + (b.solo ? ' on' : '')} onClick={() => s.updateBus(b.id, { solo: !b.solo })}>{soloLabel(s)}</button>
           </div>
           <div className="ov-flow">
             <span className="ov-label">OUT</span> <b>{out}</b>

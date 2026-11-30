@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { installHotkeys } from '../control/hotkeys';
 import '../control/surface/surfaces'; // control surfaces start with the console
 import { defaultState } from '../core/defaults';
-import { anySolo } from '../core/mix';
+import { anySolo, soloInPlace } from '../core/mix';
 import { parseShow, serializeShow, stateOnly, useConsole } from '../core/store';
 import { importLogic } from '../core/logicImport';
 import { MixView } from './MixView';
@@ -416,6 +416,8 @@ export function App() {
       <header className="topbar">
         <div className="tb-left">
           <WorkspaceSwitcher current={workspace} onChoose={chooseWorkspace} />
+          {/* plugin loading: in the left group's spare room, so it never pushes the right-hand menus */}
+          <PluginLoadChip />
         </div>
         <nav className="tabs" aria-label="View">
           {ws.tabs.map((id) => [id, TABS.find((t) => t[0] === id)![1]] as const).map(([id, label]) => (
@@ -426,13 +428,12 @@ export function App() {
         </nav>
         <div className="tb-right">
         {anySolo(s) && (
-          <button className="solo-flash" onClick={() => s.dispatch({ type: 'solo.clear', args: {} })} title="A channel or bus is soloed — the monitor is on the cue/PFL bus. Click to clear.">
+          <button className="solo-flash" onClick={() => s.dispatch({ type: 'solo.clear', args: {} })} title={soloInPlace(s) ? 'Solo (virtual soundcheck): only the soloed strips and their buses play in the mix. Click to clear.' : 'A channel or bus is soloed — the monitor is on the cue/PFL bus. Click to clear.'}>
             SOLO
           </button>
         )}
         {/* Record: transport and timecode (Live shows the scene in the show chip) */}
         {workspace !== 'live' && <TransportMini />}
-        <PluginLoadChip />
         <VirtualSoundcheckChip />
         <div className="show-chip-wrap" ref={showRef}>
           <button className={'show-chip' + (showOpen ? ' open' : '')} onClick={() => setShowOpen(!showOpen)} title={native.showPath ?? 'Show: name, save, open, new'} aria-haspopup="menu" aria-expanded={showOpen}>

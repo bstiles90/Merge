@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { busMuteReason, channelMuteReason, formatDb } from '../core/mix';
+import { busMuteReason, channelMuteReason, formatDb, soloLabel } from '../core/mix';
 import { defaultParams, getPlugin, type PluginDescriptor } from '../core/plugins';
 import { newId } from '../core/defaults';
 import { PluginPicker } from './PluginPicker';
@@ -14,6 +14,10 @@ import { createsLoop } from '../core/plan';
 import { createBus, isCreated, routableBuses } from '../core/buses';
 import { sendNative, useNative } from '../native/bridge';
 import { closeDrawer, openDrawer, toggleRack, useUi } from './uiState';
+
+/** A plugin's name for a rack slot: without the channel-format suffix Waves and others add
+ *  ("CLA-76 (m)", "RDeEsser (s)", "Pro-Q 4 (Mono)"); the full name is in the slot's tooltip. */
+export const rackName = (name: string) => name.replace(/\s*\((m|s|mono|stereo|m>s|m->s|mono\/stereo)\)\s*$/i, '').trim() || name;
 
 export function sameRef(a: StripRef | null, b: StripRef | null) {
   if (!a || !b) return false;
@@ -273,7 +277,7 @@ function RackSection({ inserts, onSelect, onAdd, onBypass, onReplace }: {
                 />
               )}
               {ins?.offline && <span className="rs-off">OFF</span>}
-              {ins ? name : addable ? '+' : ''}
+              {ins ? <span className={'rs-name' + (rackName(name).length > 9 ? ' long' : '')}>{rackName(name)}</span> : addable ? '+' : ''}
               {ins?.recallSafe && <span className="rs-lock" title="Recall safe">🔒</span>}
             </div>
           );
@@ -548,7 +552,7 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
           {ch.recArm && <span className="mini-tag rec">REC</span>}
           {ch.recallSafe && <span className="mini-tag safe">S</span>}
         </span>
-        <span className="strip-name">{ch.name}</span>
+        <span className={'strip-name' + (ch.name.length > 9 ? ' long' : '')} title={ch.name}>{ch.name}</span>
       </div>
     );
     sections = (
@@ -572,7 +576,7 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
     buttons = (
       <>
         <Toggle kind="solo" on={ch.solo} onClick={() => s.dispatch({ type: 'channel.solo.toggle', args: { id: ch.id } })} small>
-          {s.monitor.soloMode === 'pfl' ? 'PFL' : 'AFL'}
+          {soloLabel(s)}
         </Toggle>
       </>
     );
@@ -597,7 +601,7 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
     head = (
       <div className="strip-head" draggable title="Drag to move this strip" style={{ '--cc': b.color } as React.CSSProperties}>
         <span className="strip-num">{b.type === 'mixminus' ? 'N-1' : 'MIX'}</span>
-        <span className="strip-name">{b.name}</span>
+        <span className={'strip-name' + (b.name.length > 9 ? ' long' : '')} title={b.name}>{b.name}</span>
       </div>
     );
     sections = (
@@ -613,7 +617,7 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
     buttons = (
       <>
         <Toggle kind="solo" on={b.solo} onClick={() => s.updateBus(b.id, { solo: !b.solo })} small>
-          {s.monitor.soloMode === 'pfl' ? 'PFL' : 'AFL'}
+          {soloLabel(s)}
         </Toggle>
       </>
     );

@@ -3,7 +3,7 @@
 //          8 plugin slots, sends, output + DCAs + mute groups, link / playback / rec / safe.
 
 import { useEffect, useRef, useState } from 'react';
-import { channelMuteReason } from '../core/mix';
+import { channelMuteReason, soloLabel } from '../core/mix';
 import { PALETTE } from '../core/defaults';
 import { getPlugin, type PluginDescriptor } from '../core/plugins';
 import { createLink, linkInfo, naturalPartner, removeLink } from '../core/links';
@@ -268,7 +268,7 @@ export function Inspector({ ch, closable = true }: { ch: Channel; closable?: boo
             </div>
             <div className="ins-row ins-mute">
               <button className={'mute-btn' + (ch.mute ? ' on' : '') + (mr.muted && !mr.self ? ' group' : '')} onClick={() => s.dispatch({ type: 'channel.mute.toggle', args: { id: ch.id } })}>MUTE</button>
-              <button className={'tgl tgl-solo' + (ch.solo ? ' on' : '')} onClick={() => s.dispatch({ type: 'channel.solo.toggle', args: { id: ch.id } })}>{s.monitor.soloMode === 'pfl' ? 'PFL' : 'AFL'}</button>
+              <button className={'tgl tgl-solo' + (ch.solo ? ' on' : '')} onClick={() => s.dispatch({ type: 'channel.solo.toggle', args: { id: ch.id } })}>{soloLabel(s)}</button>
             </div>
           </div>
           <div className="ins-block ins-rack-block">

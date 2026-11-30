@@ -1289,3 +1289,23 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 
 /* timeline: the track a dragged clip will move to */
 .tl-row.drop-target .tl-lane { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Long names: channel / bus names wrap to two lines (smaller when long) instead of "…", and so do
+   plugin names in the rack slots; every strip head is the same height so the rows stay aligned */
+.strip-head { min-height: 46px; height: 46px; box-sizing: border-box; overflow: hidden; }
+.strip-name {
+  white-space: normal; text-overflow: clip; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; line-height: 13px; overflow-wrap: anywhere;
+}
+.strip-name.long { font-size: 10.5px; line-height: 12px; letter-spacing: -0.1px; }
+.strip-name { max-height: 26px; }
+.rack-slot .rs-name { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: clip; }
+.rack-slot .rs-name.long {
+  white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  font-size: 7.5px; line-height: 8px; overflow-wrap: anywhere; letter-spacing: -0.1px;
+}
+.sec-rack .rack-slot:has(.rs-name.long) { max-height: 20px; min-height: 18px; }
+
+/* plugin loading progress lives in the top bar's left group and shrinks to fit (never pushes the menus) */
+.tb-left .load-chip { flex: 0 1 300px; min-width: 0; max-width: 300px; margin: 0 0 0 var(--s-3); }
+.tb-left .load-text { min-width: 0; }

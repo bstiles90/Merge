@@ -29,6 +29,40 @@ describe('mix plan for the native engine', () => {
     expect(p.channels[1].cuePre).toBe(true);
   });
 
+  it('solos in place in virtual soundcheck: others silenced in the mix, their buses kept', () => {
+    const s0 = defaultState();
+    // every channel with a recording plays it back; ch1 feeds bus3 (a verb, say), which feeds main
+    const vsc = {
+      ...s0,
+      clips: [{ id: 'k1', trackId: 'ch1', name: 'a', start: 0, offset: 0, duration: 10, bufferId: 'a', channels: 1 }, { id: 'k2', trackId: 'ch2', name: 'b', start: 0, offset: 0, duration: 10, bufferId: 'b', channels: 1 }],
+      channels: s0.channels.map((c) =>
+        c.id === 'ch1' ? { ...c, inputMode: 'playback' as const, solo: true, sends: { ...c.sends, bus3: { on: true, levelDb: 0, pre: false } } }
+        : c.id === 'ch2' ? { ...c, inputMode: 'playback' as const } : c),
+    };
+    const p = buildMixPlan(vsc);
+    expect(p.monitor.source).not.toBe('cue');                // the house mix itself is soloed
+    expect(p.channels[0].post).toBeGreaterThan(0);           // the soloed channel plays
+    expect(p.channels[0].cue).toBe(0);
+    expect(p.channels[1].post).toBe(0);                      // everything else is silent
+    expect(p.channels[2].post).toBe(0);
+    expect(p.buses.find((b) => b.id === 'bus3')!.out).toBeGreaterThan(0); // its bus stays in
+  });
+
+  it('a soloed bus in virtual soundcheck keeps the channels feeding it', () => {
+    const s0 = defaultState();
+    const vsc = {
+      ...s0,
+      clips: [{ id: 'k1', trackId: 'ch1', name: 'a', start: 0, offset: 0, duration: 10, bufferId: 'a', channels: 1 }],
+      channels: s0.channels.map((c) => (c.id === 'ch1' ? { ...c, inputMode: 'playback' as const, sends: { ...c.sends, bus3: { on: true, levelDb: 0, pre: false } } } : c)),
+      buses: s0.buses.map((b) => (b.id === 'bus3' ? { ...b, solo: true } : b)),
+    };
+    const p = buildMixPlan(vsc);
+    expect(p.channels[0].post).toBeGreaterThan(0);
+    expect(p.channels[1].post).toBe(0);
+    expect(p.buses.find((b) => b.id === 'bus3')!.out).toBeGreaterThan(0);
+    expect(p.buses.find((b) => b.id === 'bus3')!.cuePre + p.buses.find((b) => b.id === 'bus3')!.cuePost).toBe(0);
+  });
+
   it('dims the monitor during talkback', () => {
     const s = defaultState();
     const on = runAction(s, { type: 'talkback.toggle', args: {} });

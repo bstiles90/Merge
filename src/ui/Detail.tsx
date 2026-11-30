@@ -12,7 +12,7 @@ import { sendNative, useNative } from '../native/bridge';
 import { usePluginsVersion } from './NativePanel';
 import { PluginPicker } from './PluginPicker';
 import { StripOverview } from './StripOverview';
-import { MonoStereoSwitch } from './Strip';
+import { MonoStereoSwitch, SendRow } from './Strip';
 import { createLink, linkInfo, naturalPartner, removeLink, setLinkOption, type LinkOption } from '../core/links';
 
 const MAX_INSERTS = 8;
@@ -288,6 +288,30 @@ export function LinkSection({ ch }: { ch: Channel }) {
   );
 }
 
+/** A bus's sends to other buses (e.g. Snare Bus -> Snare Verb): the same controls as on the strip. */
+function BusSends({ id }: { id: string }) {
+  const s = useConsole();
+  const b = s.buses.find((x) => x.id === id)!;
+  const sends = b.sends ?? {};
+  const used = routableBuses(s).filter((x) => x.id !== id && sends[x.id] && (sends[x.id].on || isFinite(sends[x.id].levelDb)));
+  const free = routableBuses(s).filter((x) => x.id !== id && x.type !== 'mixminus' && !used.includes(x) && !createsLoop(s, id, x.id));
+  return (
+    <>
+      <div className="section-title">Sends</div>
+      <div className="ins-sends">
+        {used.map((t) => <SendRow key={t.id} bus={b} b={t} />)}
+        {!used.length && <span className="hint">No sends from this bus.</span>}
+        {free.length > 0 && (
+          <select className="ins-add-send" value="" onChange={(e) => e.target.value && s.updateBus(id, { sends: { ...sends, [e.target.value]: { on: true, levelDb: 0, pre: false, tap: 'post' } } })}>
+            <option value="">+ send</option>
+            {free.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        )}
+      </div>
+    </>
+  );
+}
+
 function BusDetail({ id }: { id: string }) {
   const s = useConsole();
   const b = s.buses.find((x) => x.id === id)!;
@@ -315,9 +339,11 @@ function BusDetail({ id }: { id: string }) {
               ...s.channels.filter((c) => (c.routes ?? []).includes(b.id)).map((c) => c.name),
               ...s.buses.filter((x) => x.output === b.id).map((x) => x.name),
               ...s.channels.filter((c) => c.sends[b.id]?.on).map((c) => `${c.name} (send)`),
+              ...s.buses.filter((x) => x.id !== b.id && x.sends?.[b.id]?.on).map((x) => `${x.name} (send)`),
             ].join(', ') || 'nothing yet'}
           </span>
         </div>
+        <BusSends id={b.id} />
         <div className="section-title">Bus type</div>
         <div className="row wrap">
           <select value={b.type} onChange={(e) => up({ type: e.target.value as typeof b.type })}>

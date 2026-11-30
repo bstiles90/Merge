@@ -3,7 +3,7 @@
 // in TypeScript. The engine only renders gains and DSP parameters. Mirrors
 // engine/src/Plan.cpp.
 
-import { anySolo, busMuteReason, computeBusGain, computeChannelGains, computeMainGain, computeMonitorGain, dbToGain } from './mix';
+import { anySolo, busMuteReason, computeBusGain, computeChannelGains, computeMainGain, computeMonitorGain, dbToGain, soloInPlace, soloSilences } from './mix';
 import { isPreFader, sendTap } from './sends';
 import { playbackClips } from './multitrack';
 import type { Bus, ConsoleState, InsertSlot } from './types';
@@ -80,7 +80,8 @@ function busSends(s: ConsoleState, b: Bus, muted: boolean) {
 }
 
 export function buildMixPlan(s: ConsoleState) {
-  const solo = anySolo(s);
+  const sip = soloInPlace(s);
+  const solo = anySolo(s) && !sip; // PFL / AFL to the cue (live); in virtual soundcheck solo is in place
   const pfl = s.monitor.soloMode === 'pfl';
   return {
     channels: s.channels.map((ch) => {
@@ -118,12 +119,12 @@ export function buildMixPlan(s: ConsoleState) {
       return {
         id: b.id,
         out: r(g.out),
-        cuePre: b.solo && pfl ? 1 : 0,
-        cuePost: b.solo && !pfl ? 1 : 0,
+        cuePre: b.solo && solo && pfl ? 1 : 0,
+        cuePost: b.solo && solo && !pfl ? 1 : 0,
         delayMs: b.delayMs,
         inserts: inserts(b.inserts),
         to: busTarget(s, b.id),
-        ...(b.sends && Object.keys(b.sends).length ? { sends: busSends(s, b, busMuteReason(s, b).muted) } : {}),
+        ...(b.sends && Object.keys(b.sends).length ? { sends: busSends(s, b, busMuteReason(s, b).muted || soloSilences(s, 'bus', b.id)) } : {}),
       };
     }),
     busOrder: busOrder(s),

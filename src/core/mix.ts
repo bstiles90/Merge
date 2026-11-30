@@ -107,8 +107,83 @@ export function anySolo(s: Pick<ConsoleState, 'channels' | 'buses'>): boolean {
   return s.channels.some((c) => c.solo) || s.buses.some((b) => b.solo);
 }
 
+/** Virtual soundcheck: every channel that has a recording plays it back. */
+export function virtualSoundcheck(s: Pick<ConsoleState, 'channels' | 'clips'>): boolean {
+  const withClips = s.channels.filter((c) => s.clips.some((k) => k.trackId === c.id));
+  return withClips.length > 0 && withClips.every((c) => c.inputMode === 'playback');
+}
+
+/**
+ * Solo works two ways. Live, it's PFL / AFL: the soloed strips go to the cue (monitor) and the
+ * house mix is untouched. In virtual soundcheck it's a DAW solo (solo in place): everything not
+ * soloed is silenced in the mix itself, so an EQ can be dialled in on the soloed strip through
+ * its buses and returns as the room will hear it.
+ */
+export function soloInPlace(s: Pick<ConsoleState, 'channels' | 'buses' | 'clips'>): boolean {
+  return virtualSoundcheck(s);
+}
+
+const channelTargets = (ch: Channel) => [
+  ...(ch.routes ?? []),
+  ...Object.entries(ch.sends).filter(([, v]) => v.on && isFinite(v.levelDb)).map(([id]) => id),
+];
+const busTargets = (b: Bus) => [
+  ...(b.output && b.output !== 'main' && b.output !== 'none' ? [b.output] : []),
+  ...Object.entries(b.sends ?? {}).filter(([t, v]) => v.on && t !== b.id).map(([t]) => t),
+];
+
+const audibleMemo = new WeakMap<object, { ch: Set<string>; bus: Set<string> }>();
+/**
+ * Solo in place: what stays audible. Soloed channels, and the buses they feed (in turn, so a
+ * verb return stays in); a soloed bus with everything feeding it (its channels, and buses on
+ * the way) and everything it feeds.
+ */
+export function soloAudible(s: Pick<ConsoleState, 'channels' | 'buses'>): { ch: Set<string>; bus: Set<string> } {
+  const hit = audibleMemo.get(s);
+  if (hit) return hit;
+  const ch = new Set<string>(), bus = new Set<string>();
+  const busById = new Map(s.buses.map((b) => [b.id, b]));
+  const down = (id: string) => {
+    if (bus.has(id)) return;
+    const b = busById.get(id);
+    if (!b) return;
+    bus.add(id);
+    busTargets(b).forEach(down);
+  };
+  // upstream: who feeds a bus
+  const feeders = new Map<string, { ch: string[]; bus: string[] }>();
+  const add = (t: string) => feeders.get(t) ?? (feeders.set(t, { ch: [], bus: [] }), feeders.get(t)!);
+  for (const c of s.channels) for (const t of channelTargets(c)) add(t).ch.push(c.id);
+  for (const b of s.buses) for (const t of busTargets(b)) add(t).bus.push(b.id);
+  const upSeen = new Set<string>();
+  const up = (id: string) => {
+    if (upSeen.has(id)) return;
+    upSeen.add(id);
+    const f = feeders.get(id);
+    if (!f) return;
+    for (const c of f.ch) {
+      ch.add(c);
+      const cc = s.channels.find((x) => x.id === c);
+      if (cc) channelTargets(cc).forEach(down);
+    }
+    for (const b of f.bus) { down(b); up(b); }
+  };
+  for (const c of s.channels) if (c.solo) { ch.add(c.id); channelTargets(c).forEach(down); }
+  for (const b of s.buses) if (b.solo) { down(b.id); up(b.id); }
+  const out = { ch, bus };
+  audibleMemo.set(s, out);
+  return out;
+}
+
+/** Solo in place is on and silences this channel / bus. */
+export function soloSilences(s: ConsoleState, kind: 'ch' | 'bus', id: string): boolean {
+  if (!anySolo(s) || !soloInPlace(s)) return false;
+  return !soloAudible(s)[kind].has(id);
+}
+
 export function computeChannelGains(s: ConsoleState, ch: Channel): ChannelGains {
-  const mute = channelMuteReason(s, ch).muted;
+  const sip = soloInPlace(s);
+  const mute = channelMuteReason(s, ch).muted || soloSilences(s, 'ch', ch.id);
   const post = mute ? 0 : dbToGain(channelEffectiveFaderDb(s, ch));
   const sends: ChannelGains['sends'] = {};
   for (const bus of s.buses) {
@@ -138,15 +213,15 @@ export function computeChannelGains(s: ConsoleState, ch: Channel): ChannelGains 
     post,
     routes,
     sends,
-    cue: ch.solo ? (pfl ? 1 : post) : 0,
+    cue: ch.solo && !sip ? (pfl ? 1 : post) : 0,
     cuePre: pfl,
   };
 }
 
 export function computeBusGain(s: ConsoleState, bus: Bus): { out: number; cue: number } {
-  const mute = busMuteReason(s, bus).muted;
+  const mute = busMuteReason(s, bus).muted || soloSilences(s, 'bus', bus.id);
   const out = mute ? 0 : dbToGain(bus.faderDb);
-  return { out, cue: bus.solo ? (s.monitor.soloMode === 'pfl' ? 1 : out) : 0 };
+  return { out, cue: bus.solo && !soloInPlace(s) ? (s.monitor.soloMode === 'pfl' ? 1 : out) : 0 };
 }
 
 export function computeMainGain(s: ConsoleState): number {
@@ -156,4 +231,9 @@ export function computeMainGain(s: ConsoleState): number {
 /** Monitor output gain, with dim applied. */
 export function computeMonitorGain(s: ConsoleState): number {
   return dbToGain(s.monitor.levelDb + (s.monitor.dim ? s.monitor.dimDb : 0));
+}
+
+/** The solo button's label: SOLO (in place, virtual soundcheck) or PFL / AFL (to the cue, live). */
+export function soloLabel(s: Pick<ConsoleState, 'channels' | 'buses' | 'clips' | 'monitor'>): string {
+  return soloInPlace(s) ? 'SOLO' : s.monitor.soloMode === 'pfl' ? 'PFL' : 'AFL';
 }
