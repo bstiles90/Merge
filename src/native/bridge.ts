@@ -458,8 +458,12 @@ function onMessage(m: any) {
       useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads, multicore: m.multicore, stalledOff: m.stalledOff, stuckMs: m.stuckMs, stuckIn: m.stuckIn, noBlocks: m.noBlocks, top: m.top, at: performance.now() } });
       break;
     case 'mix.stalled': {
-      const ch = useConsole.getState().channels[m.channel];
-      useNative.setState({ notice: `Multi-core switched off: the plugins on ${ch?.name ? `"${ch.name}"` : `channel ${m.channel + 1}`} stalled on a worker thread. That channel was left out while it was stuck; everything else kept playing. Turn multi-core back on in the engine menu to try again.` });
+      // strips: channels 0..63, then buses as 64 + bus
+      const st = useConsole.getState();
+      const isBus = m.channel >= 64;
+      const strip = isBus ? st.buses[m.channel - 64] : st.channels[m.channel];
+      const what = strip?.name ? `"${strip.name}"` : isBus ? `bus ${m.channel - 63}` : `channel ${m.channel + 1}`;
+      useNative.setState({ notice: `Multi-core switched off: the plugins on ${what} stalled on a worker thread. It was left out while it was stuck; everything else kept playing. Turn multi-core back on in the engine menu to try again.` });
       break;
     }
     case 'intel.saved':

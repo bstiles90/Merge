@@ -935,6 +935,59 @@ void testPluginHosting (const juce::String& pluginPath)
             check (parallel < serial / 1.3, "plugin racks run on several cores (16 heavy channels render faster)", detail);
         else
             std::cout << "  (one CPU: " << detail << ")" << std::endl;
+
+        // buses too: 16 channels each into its own bus, each bus with a heavy plugin, and the
+        // buses that don't feed each other run at once; the output must match one thread exactly
+        {
+            setEnv ("MERGE_TEST_PLUGIN_BURN_US", "2000");
+            juce::String bchans, bbuses;
+            for (int i = 0; i < 16; ++i)
+            {
+                bchans << (i ? "," : "") << "{\"src\":{\"kind\":\"tone\",\"freq\":" << (200 + 30 * i) << "},\"gain\":0.5,\"inserts\":[],"
+                       << "\"pan\":0,\"post\":1,\"main\":0,\"sends\":[{\"bus\":\"bus" << (i + 1) << "\",\"gain\":1,\"tap\":\"post\"}],\"cue\":0}";
+                // bus 16 collects buses 9..15, so the buses run in two levels
+                const juce::String to = (i >= 8 && i < 15) ? "bus16" : "main";
+                bbuses << (i ? "," : "") << "{\"id\":\"bus" << (i + 1) << "\",\"out\":0.8,\"to\":\"" << to << "\",\"inserts\":[{\"id\":\"bburn" << i
+                       << "\",\"pluginId\":\"" << pluginId << "\",\"bypass\":false}]}";
+            }
+            const auto bplan = juce::JSON::parse ("{\"channels\":[" + bchans + "],\"buses\":[" + bbuses + "],\"main\":{\"out\":1,\"inserts\":[]},"
+                                                  "\"monitor\":{\"source\":\"main\",\"gain\":1},\"outputs\":[{\"src\":\"main\",\"side\":0},{\"src\":\"main\",\"side\":1}]}");
+            e.handleMessage (0, planMsg (bplan));
+            for (int i = 0; i < 1000 && e.host().numLoading() > 0; ++i) pump (5);
+            e.handleMessage (0, planMsg (bplan));
+            pump (50);
+            auto renderBuses = [&] (int threads, std::vector<float>& outL) {
+                e.mixer().setThreads (threads);
+                e.mixer().prepare (kSr, kBlock, 0, 4);
+                e.handleMessage (0, planMsg (bplan));
+                pump (20);
+                juce::AudioBuffer<float> out (4, kBlock);
+                for (int b = 0; b < 5; ++b) e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
+                outL.clear();
+                const auto t0 = juce::Time::getHighResolutionTicks();
+                for (int b = 0; b < 15; ++b)
+                {
+                    e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
+                    outL.insert (outL.end(), out.getReadPointer (0), out.getReadPointer (0) + kBlock);
+                }
+                return juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1000.0 / 15.0;
+            };
+            std::vector<float> one, many;
+            double bs = 1e9, bp = 1e9;
+            for (int r = 0; r < 3; ++r) bs = juce::jmin (bs, renderBuses (1, one));
+            for (int r = 0; r < 3; ++r) bp = juce::jmin (bp, renderBuses (cores, many));
+            float level = 0;
+            for (float v : one) level = juce::jmax (level, std::abs (v));
+            e.mixer().setThreads (1);
+            e.mixer().prepare (kSr, kBlock, 0, 4);
+            setEnv ("MERGE_TEST_PLUGIN_BURN_US", nullptr);
+            check (one == many && level > 0.01f, "buses on several threads give exactly the one-thread mix", juce::String (level, 3));
+            const juce::String bdetail = juce::String (bs, 2) + " ms per block on 1 thread, " + juce::String (bp, 2) + " ms on " + juce::String (cores);
+            if (cores >= 2)
+                check (bp < bs / 1.3, "bus plugin racks run on several cores (16 heavy buses, two levels)", bdetail);
+            else
+                std::cout << "  (one CPU: " << bdetail << ")" << std::endl;
+        }
     }
 }
 

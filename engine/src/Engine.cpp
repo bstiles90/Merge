@@ -303,7 +303,8 @@ void Engine::reportPerformance()
     if (const int stalled = mix.takeStalledStrip(); stalled >= 0)
     {
         // a channel's plugins stalled on a worker thread: it was left out and the mixer is back on one thread
-        std::cout << "[mix] channel " << (stalled + 1) << " stalled on a worker thread (over "
+        std::cout << "[mix] " << (stalled < kNumChannels ? "channel " + juce::String (stalled + 1) : "bus " + juce::String (stalled - kNumChannels + 1))
+                  << " stalled on a worker thread (over "
                   << juce::roundToInt (Mixer::kStallSeconds * 1000) << " ms): multi-core switched off" << std::endl;
         send (obj ({ { "type", "mix.stalled" }, { "channel", stalled } }));
     }

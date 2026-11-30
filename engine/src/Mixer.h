@@ -113,8 +113,8 @@ public:
     /** Diagnostics: channel strips processed by each thread ([0] = the audio thread) since the last
         call, and the slowest worker wake-up (ms) in that time. */
     std::vector<int> takeStripsPerThread();
-    /** Multi-core stall guard: the channel whose plugins stalled on a worker (-1 = none) since the
-        last call. When it happens the mixer goes back to one thread until prepared again. */
+    /** Multi-core stall guard: the strip whose plugins stalled on a worker (-1 = none; a channel,
+        or kNumChannels + bus) since the last call. When it happens the mixer goes back to one thread until prepared again. */
     int takeStalledStrip() noexcept { return stalledStrip.exchange (-1); }
     bool parallelSwitchedOff() const noexcept { return parallelOff.load(); }
     std::atomic<int> stalledStrip { -1 }, stuckStrips { 0 };
@@ -211,17 +211,31 @@ private:
         bool rolling = false;
         RecordSession* rec = nullptr;
         const int* chanLat = nullptr;
+        const int* inLat = nullptr; // buses: delay compensation into each bus
     } block;
+    /** Strips: channels 0..kNumChannels-1, then bus b as kNumChannels + b. */
+    static constexpr int kNumStrips = kNumChannels + kNumBuses;
+    /** The bus part that may run on any thread: delay compensation, the feed from earlier buses,
+        bus delay and the plugin rack. Touches only that bus's state and buffer. */
+    void processBusStrip (int b) noexcept;
+    /** This block's strip order: [0, kNumChannels) channels, then the buses level by level (a bus
+        only after every bus feeding it). Pool rounds offer ranges of it. */
+    std::array<std::atomic<int>, kNumStrips> order {};
+    /** One round: strips order[first .. first+count), on the workers when `parallel`, with the
+        stall guard. Returns when every strip is done or left out. */
+    void runRound (int first, int count, bool parallel) noexcept;
+    uint32_t nextGeneration() noexcept;
+    std::array<bool, kNumBuses> busReady {};
     /** Phase 1 of a block, one channel: source / playback, gain, delay, plugin rack, delay
         compensation, send taps. Touches only that channel's state: safe on any thread. */
     void processChannelStrip (int c, Scratch& sc) noexcept;
     std::array<bool, kNumChannels> stripActive {};
     std::array<bool, kNumChannels> stripReady {};
     // multi-core claims (see Mixer.cpp): (block generation << 1) | busy, per strip
-    std::array<std::atomic<uint32_t>, kNumChannels> stripState {};
-    std::array<std::atomic<bool>, kNumChannels> stripStuck {};
+    std::array<std::atomic<uint32_t>, kNumStrips> stripState {};
+    std::array<std::atomic<bool>, kNumStrips> stripStuck {};
     std::atomic<uint32_t> openGen { 0 };
-    uint32_t blockGen = 0;
+    uint32_t blockGen = 0, roundGen = 0;
     bool claimStrip (int c, uint32_t gen) noexcept;
     bool runStrip (int c, uint32_t gen, int thread) noexcept;
     /** A strip still on a worker after this long is left out (silent) and multi-core switches off. */

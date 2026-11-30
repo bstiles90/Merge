@@ -126,10 +126,11 @@ public:
     std::array<std::atomic<int>, 17> perThread {};
     std::atomic<double> worstWakeMs { 0 };
 
-    /** Audio thread: offer strips 0..count-1 of block generation `gen` to the workers. */
-    void open (int count, uint32_t gen) noexcept
+    /** Audio thread: offer strips order[first .. first+count) of generation `gen` to the workers. */
+    void open (int first, int count, uint32_t gen) noexcept
     {
         startTicks.store (juce::Time::getHighResolutionTicks(), std::memory_order_relaxed);
+        base.store (first, std::memory_order_relaxed);
         total.store (count, std::memory_order_relaxed);
         ticket.store ((uint64_t) gen << 32, std::memory_order_release); // after the block data is written
         for (auto& w : list) w->go.signal();
@@ -147,7 +148,13 @@ public:
             const auto index = (uint32_t) t;
             if (index >= (uint32_t) total.load (std::memory_order_relaxed)) break;
             const auto gen = (uint32_t) (t >> 32);
-            if (mixer.claimStrip ((int) index, gen) && mixer.runStrip ((int) index, gen, thread))
+            // a stale ticket (an earlier round) may name another strip: its claim or runStrip's
+            // generation check turns it away untouched
+            const int at = base.load (std::memory_order_relaxed) + (int) index;
+            if (at < 0 || at >= kNumStrips) continue;
+            const int strip = mixer.order[(size_t) at].load (std::memory_order_relaxed);
+            if (strip < 0 || strip >= kNumStrips) continue;
+            if (mixer.claimStrip (strip, gen) && mixer.runStrip (strip, gen, thread))
                 perThread[(size_t) juce::jmin (thread, 16)].fetch_add (1, std::memory_order_relaxed);
         }
     }
@@ -189,7 +196,7 @@ private:
     Mixer& mixer;
     std::vector<std::unique_ptr<Worker>> list;
     std::atomic<uint64_t> ticket { kClosed };
-    std::atomic<int> total { 0 };
+    std::atomic<int> total { 0 }, base { 0 };
     std::atomic<juce::int64> startTicks { 0 };
     juce::SpinLock wgLock;
     juce::AudioWorkgroup workgroup;
@@ -215,7 +222,8 @@ bool Mixer::runStrip (int c, uint32_t gen, int thread) noexcept
         st.store ((gen - 1) << 1, std::memory_order_release);
         return false;
     }
-    processChannelStrip (c, scratch[(size_t) thread]);
+    if (c < kNumChannels) processChannelStrip (c, scratch[(size_t) thread]);
+    else processBusStrip (c - kNumChannels);
     st.store (gen << 1, std::memory_order_release);
     if (stripStuck[(size_t) c].exchange (false, std::memory_order_acq_rel))
         stuckStrips.fetch_sub (1, std::memory_order_acq_rel); // a stalled strip came back
@@ -258,6 +266,7 @@ void Mixer::prepare (double sr, int block, int, int)
     smoothCoef = (float) (1.0 - std::exp (-1.0 / (0.010 * sr))); // ~10 ms
     for (auto& c : ch)
     {
+        c.phase = 0; // test tone starts again from zero phase (the same render every time)
         for (auto& d : c.delay) d.prepare ((int) sr + 1); // up to 1 s channel delay
         for (auto& d : c.pdc) d.prepare (16384);          // plugin delay compensation
         for (auto& side : c.tapPdc)
@@ -281,6 +290,7 @@ void Mixer::prepare (double sr, int block, int, int)
     // threads for the channel strips (the audio thread + workers), each with its own scratch
     pool.reset();
     for (auto& st : stripState) st.store (0);
+    for (int i = 0; i < kNumStrips; ++i) order[(size_t) i].store (i < kNumChannels ? i : -1);
     for (auto& st : stripStuck) st.store (false);
     stuckStrips.store (0);
     stalledStrip.store (-1);
@@ -475,48 +485,11 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
         block.rolling = rolling;
         block.rec = rec;
         block.chanLat = chanLat;
-        // a new generation for this block; claims for older blocks can no longer succeed
-        blockGen = (blockGen + 1) & 0x7fffffffu;
-        if (blockGen == 0) blockGen = 1;
-        const uint32_t gen = blockGen;
-        openGen.store (gen, std::memory_order_release);
+        block.inLat = inLat;
         const bool parallel = pool != nullptr && ! parallelOff.load (std::memory_order_relaxed);
-        if (parallel)
-        {
-            pool->open (kNumChannels, gen);
-            pool->work (0);
-        }
-        // anything nobody took (and everything, on one thread)
+        runRound (0, kNumChannels, parallel);
         for (int c = 0; c < kNumChannels; ++c)
-            if (claimStrip (c, gen)) runStrip (c, gen, 0);
-        if (parallel)
-        {
-            // wait for the strips workers are still on; a strip that doesn't finish in time is
-            // left out of this block (silent) instead of freezing the whole console
-            const auto deadline = juce::Time::getHighResolutionTicks() + juce::Time::secondsToHighResolutionTicks (kStallSeconds);
-            for (int c = 0; c < kNumChannels; ++c)
-            {
-                for (;;)
-                {
-                    const uint32_t s = stripState[(size_t) c].load (std::memory_order_acquire);
-                    if (s == (gen << 1)) break;                                         // done
-                    if ((s & 1u) == 0) { if (claimStrip (c, gen)) runStrip (c, gen, 0); continue; } // given back
-                    if ((s >> 1) != gen) break;                                         // still stuck from an earlier block
-                    if (juce::Time::getHighResolutionTicks() > deadline)
-                    {
-                        if (! stripStuck[(size_t) c].exchange (true, std::memory_order_acq_rel))
-                            stuckStrips.fetch_add (1, std::memory_order_acq_rel);
-                        stalledStrip.store (c, std::memory_order_relaxed);
-                        parallelOff.store (true, std::memory_order_relaxed); // back to one thread
-                        break;
-                    }
-                    std::this_thread::yield();
-                }
-            }
-            pool->close();
-        }
-        for (int c = 0; c < kNumChannels; ++c)
-            stripReady[(size_t) c] = stripState[(size_t) c].load (std::memory_order_acquire) == (gen << 1) && stripActive[(size_t) c];
+            stripReady[(size_t) c] = stripState[(size_t) c].load (std::memory_order_acquire) == (roundGen << 1) && stripActive[(size_t) c];
 
         // phase 2 (audio thread, channel order as always): sum the strips into Main LR, cue and buses
         for (int c = 0; c < kNumChannels; ++c)
@@ -597,24 +570,58 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                         juce::FloatVectorOperations::addWithMultiply (busBuf.getWritePointer (b * 2 + side), inPtrs[plan->talkbackInput], plan->talkbackGain, n);
 
         // ------------------------------------------------------------ buses
+        // levels: a bus comes after every bus that feeds it (output, send, or a send still fading
+        // out). Buses on one level don't feed each other, so their plugin racks can run at once;
+        // the summing below stays on this thread, in the same order with one thread or many.
+        int level[kNumBuses] {};
+        int maxLevel = 0;
         for (int oi = 0; oi < kNumBuses; ++oi)
         {
-            const int b = plan->busOrder[(size_t) oi]; // sources before the buses they feed
+            const int b = plan->busOrder[(size_t) oi];
+            const auto& bp = plan->buses[(size_t) b];
+            maxLevel = juce::jmax (maxLevel, level[b]);
+            auto feeds = [&] (int t) { if (t >= 0 && t < kNumBuses && t != b) level[t] = juce::jmax (level[t], level[b] + 1); };
+            feeds (bp.to);
+            for (int t = 0; t < kNumBuses; ++t)
+                if (bp.sendGain[(size_t) t] > 0 || bus[(size_t) b].sends[(size_t) t].cur > 1.0e-6f) feeds (t);
+        }
+        int levelStart[kNumBuses + 1] {};
+        {
+            int at = 0;
+            for (int L = 0; L <= maxLevel; ++L)
+            {
+                levelStart[L] = at;
+                for (int oi = 0; oi < kNumBuses; ++oi)
+                    if (const int b = plan->busOrder[(size_t) oi]; level[b] == L) order[(size_t) (kNumChannels + at++)].store (kNumChannels + b, std::memory_order_relaxed);
+            }
+            levelStart[maxLevel + 1] = at;
+        }
+        for (int L = 0; L <= maxLevel; ++L)
+        {
+            const int first = levelStart[L], count = levelStart[L + 1] - first;
+            // workers only when at least two buses on this level have plugins to run
+            int racks = 0;
+            for (int i = first; i < first + count; ++i)
+            {
+                const int b = order[(size_t) (kNumChannels + i)].load (std::memory_order_relaxed) - kNumChannels;
+                for (auto& r : plan->buses[(size_t) b].inserts)
+                    if (r.insert && ! r.insert->bypass.load (std::memory_order_relaxed)) { ++racks; break; }
+            }
+            const bool par = pool != nullptr && racks >= 2 && ! parallelOff.load (std::memory_order_relaxed);
+            runRound (kNumChannels + first, count, par);
+            for (int i = first; i < first + count; ++i)
+            {
+                const int b = order[(size_t) (kNumChannels + i)].load (std::memory_order_relaxed) - kNumChannels;
+                busReady[(size_t) b] = stripState[(size_t) (kNumChannels + b)].load (std::memory_order_acquire) == (roundGen << 1);
+            }
+          for (int bi = first; bi < first + count; ++bi)
+          {
+            const int b = order[(size_t) (kNumChannels + bi)].load (std::memory_order_relaxed) - kNumChannels;
             auto& st = bus[(size_t) b];
             const auto& bp = plan->buses[(size_t) b];
             float* lr[2] = { busBuf.getWritePointer (b * 2), busBuf.getWritePointer (b * 2 + 1) };
-            // channel part delayed to line up with other buses feeding this one, then add those
-            if (const int cd = inLat[b] - maxLat; cd > 0)
-                for (int side = 0; side < 2; ++side)
-                    for (int i = 0; i < n; ++i) lr[side][i] = st.chanPdc[(size_t) side].run (lr[side][i], cd);
-            for (int side = 0; side < 2; ++side)
-                juce::FloatVectorOperations::add (lr[side], busFeed.getReadPointer (b * 2 + side), n);
-            const int d = (int) (bp.delayMs * 0.001 * sampleRate);
-            if (d > 0)
-                for (int side = 0; side < 2; ++side)
-                    for (int i = 0; i < n; ++i) lr[side][i] = st.delay[(size_t) side].run (lr[side][i], d);
-            for (auto& r : bp.inserts)
-                if (r.insert) r.insert->process (lr, 2, n);
+            if (! busReady[(size_t) b]) // its plugins stalled on a worker: silent this block
+                for (int side = 0; side < 2; ++side) juce::FloatVectorOperations::clear (lr[side], n);
             for (int side = 0; side < 2; ++side) busPre.copyFrom (side, 0, lr[side], n);
             st.out.set (bp.out);
             st.cuePre.set (bp.cuePre);
@@ -688,6 +695,7 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                         juce::FloatVectorOperations::add (dst, lr[side], n);
                 }
             }
+          }
         }
 
         // ------------------------------------------------------------ main
@@ -776,6 +784,83 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
         offset += n;
     }
     blocksDone.fetch_add (1, std::memory_order_release);
+}
+
+uint32_t Mixer::nextGeneration() noexcept
+{
+    // generations only grow; near the top (days of running, several rounds a block) start again
+    // from 1 with every claim reset: safe between rounds unless a strip is still stuck on a worker
+    if (blockGen >= 0x7fffff00u && stuckStrips.load() == 0)
+    {
+        for (auto& st : stripState) st.store (0, std::memory_order_relaxed);
+        blockGen = 0;
+    }
+    blockGen = (blockGen + 1) & 0x7fffffffu;
+    if (blockGen == 0) blockGen = 1;
+    return blockGen;
+}
+
+void Mixer::runRound (int first, int count, bool parallel) noexcept
+{
+    if (count <= 0) return;
+    // a new generation for this round; claims for older rounds can no longer succeed
+    const uint32_t gen = nextGeneration();
+    roundGen = gen;
+    openGen.store (gen, std::memory_order_release);
+    if (parallel)
+    {
+        pool->open (first, count, gen);
+        pool->work (0);
+    }
+    // anything nobody took (and everything, on one thread)
+    for (int i = first; i < first + count; ++i)
+        if (const int c = order[(size_t) i].load (std::memory_order_relaxed); claimStrip (c, gen)) runStrip (c, gen, 0);
+    if (! parallel) return;
+    // wait for the strips workers are still on; a strip that doesn't finish in time is
+    // left out of this block (silent) instead of freezing the whole console
+    const auto deadline = juce::Time::getHighResolutionTicks() + juce::Time::secondsToHighResolutionTicks (kStallSeconds);
+    for (int i = first; i < first + count; ++i)
+    {
+        const int c = order[(size_t) i].load (std::memory_order_relaxed);
+        for (;;)
+        {
+            const uint32_t s = stripState[(size_t) c].load (std::memory_order_acquire);
+            if (s == (gen << 1)) break;                                                     // done
+            if ((s & 1u) == 0) { if (claimStrip (c, gen)) runStrip (c, gen, 0); continue; } // given back
+            if ((s >> 1) != gen) break;                                                     // still stuck from an earlier round
+            if (juce::Time::getHighResolutionTicks() > deadline)
+            {
+                if (! stripStuck[(size_t) c].exchange (true, std::memory_order_acq_rel))
+                    stuckStrips.fetch_add (1, std::memory_order_acq_rel);
+                stalledStrip.store (c, std::memory_order_relaxed);
+                parallelOff.store (true, std::memory_order_relaxed); // back to one thread
+                break;
+            }
+            std::this_thread::yield();
+        }
+    }
+    pool->close();
+}
+
+void Mixer::processBusStrip (int b) noexcept
+{
+    const auto* plan = block.plan;
+    const int n = block.n;
+    auto& st = bus[(size_t) b];
+    const auto& bp = plan->buses[(size_t) b];
+    float* lr[2] = { busBuf.getWritePointer (b * 2), busBuf.getWritePointer (b * 2 + 1) };
+    // channel part delayed to line up with other buses feeding this one, then add those
+    if (const int cd = block.inLat[b] - block.maxLat; cd > 0)
+        for (int side = 0; side < 2; ++side)
+            for (int i = 0; i < n; ++i) lr[side][i] = st.chanPdc[(size_t) side].run (lr[side][i], cd);
+    for (int side = 0; side < 2; ++side)
+        juce::FloatVectorOperations::add (lr[side], busFeed.getReadPointer (b * 2 + side), n);
+    const int d = (int) (bp.delayMs * 0.001 * sampleRate);
+    if (d > 0)
+        for (int side = 0; side < 2; ++side)
+            for (int i = 0; i < n; ++i) lr[side][i] = st.delay[(size_t) side].run (lr[side][i], d);
+    for (auto& r : bp.inserts)
+        if (r.insert) r.insert->process (lr, 2, n);
 }
 
 void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
