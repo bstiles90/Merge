@@ -3,6 +3,7 @@
 // integration work. F13–F24 are a good choice because nothing else uses them.
 
 import { useConsole } from '../core/store';
+import { redo, undo } from '../core/history';
 
 export function eventToHotkey(e: KeyboardEvent): string | null {
   if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return null;
@@ -46,6 +47,17 @@ export function installHotkeys() {
     if (key) {
       e.preventDefault();
       if (!e.repeat) s.pressKey(key.id);
+      return;
+    }
+    // undo / redo: Cmd+Z, Shift+Cmd+Z (Ctrl on Windows / Linux), Ctrl+Y
+    if (hk === 'Meta+Z' || hk === 'Ctrl+Z') {
+      e.preventDefault();
+      if (!s.locked) undo();
+      return;
+    }
+    if (hk === 'Shift+Meta+Z' || hk === 'Ctrl+Shift+Z' || hk === 'Ctrl+Y') {
+      e.preventDefault();
+      if (!s.locked) redo();
       return;
     }
     if (/^[1-9]$/.test(hk)) {

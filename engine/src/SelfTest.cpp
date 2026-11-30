@@ -1160,6 +1160,26 @@ void testCriticalPath()
            "the critical path is the heaviest chain into Main LR", ids.joinIntoString (">") + " " + p["share"].toString());
 }
 
+/** Show files: saves go through a temporary file, backups are dated and old ones pruned. */
+void testShowFiles()
+{
+    std::cout << "Show files" << std::endl;
+    const auto dir = juce::File::createTempFile ("merge-showfiles");
+    dir.createDirectory();
+    const auto show = dir.getChildFile ("My Show.merge.json");
+    const bool first = Engine::writeAtomically (show, "{\"v\":1}");
+    const bool second = Engine::writeAtomically (show, "{\"v\":2}");
+    check (first && second && show.loadFileAsString() == "{\"v\":2}" && dir.getNumberOfChildFiles (juce::File::findFiles) == 1,
+           "saving replaces the show whole (no temporary files left behind)");
+    const auto backups = dir.getChildFile ("Backups");
+    const auto old = Engine::writeBackup (backups, "Old", "{}");
+    old.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::days (8));
+    const auto fresh = Engine::writeBackup (backups, "Sunday / Service", "{\"v\":3}");
+    check (fresh.existsAsFile() && ! old.existsAsFile() && fresh.getFileName().startsWith ("Sunday") && fresh.loadFileAsString() == "{\"v\":3}",
+           "a backup is named after the show and the time, and week-old ones are removed", fresh.getFileName());
+    dir.deleteRecursively();
+}
+
 /** A hang leaves a trace: the watchdog logs a message thread that stops responding. */
 void testHangWatchdog()
 {
@@ -1250,6 +1270,7 @@ int runSelfTest (const juce::StringArray& args)
     testWebSocketRoundTrip();
     testHangWatchdog();
     testCriticalPath();
+    testShowFiles();
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURE(S)") << std::endl;
     return failures;
 }

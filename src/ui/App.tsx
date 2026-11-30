@@ -15,6 +15,7 @@ import { bootEngine, useEngine } from './useEngine';
 import { useShallow } from 'zustand/react/shallow';
 import type { InsertSlot } from '../core/types';
 import { setSlotOffline } from '../core/pluginOff';
+import { canRedo, canUndo, installHistory, onHistoryChange, redo, undo } from '../core/history';
 import { sendNative, startEmbedded, useNative, type NativePerf } from '../native/bridge';
 import { EMBEDDED } from '../native/embedded';
 import { MultitrackImport } from './MultitrackImport';
@@ -371,6 +372,9 @@ export function App() {
   const scene = s.scenes.find((x) => x.id === s.currentScene);
 
   useEffect(() => installHotkeys(), []);
+  useEffect(() => installHistory(), []);
+  const [, histTick] = useState(0);
+  useEffect(() => { const off = onHistoryChange(() => histTick((n) => n + 1)); return () => { off(); }; }, []);
   useEffect(() => startEmbedded(), []);
 
   const start = async () => {
@@ -387,6 +391,7 @@ export function App() {
 
   const [confirmNew, setConfirmNew] = useState(false);
   const [showOpen, setShowOpen] = useState(false);
+  const [backupsOpen, setBackupsOpen] = useState(false);
   const showRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!showOpen) return;
@@ -414,9 +419,12 @@ export function App() {
     return () => clearTimeout(t);
   }, [native.notice]);
 
-  const save = () => {
+  const save = (as = false) => {
     if (EMBEDDED) {
-      sendNative({ type: 'show.saveAs', name: s.showName, text: serializeShow(stateOnly(useConsole.getState())) });
+      const text = serializeShow(stateOnly(useConsole.getState()));
+      const path = useNative.getState().showPath;
+      // Save writes straight to the show's file; the first save (or Save As) asks where
+      sendNative(path && !as ? { type: 'show.save', path, text } : { type: 'show.saveAs', name: s.showName, text });
       return;
     }
     const blob = new Blob([serializeShow(stateOnly(useConsole.getState()))], { type: 'application/json' });
@@ -478,9 +486,15 @@ export function App() {
                 {native.showPath && <div className="hint show-path">{native.showPath}</div>}
                 <div className="hint">Merge {__MERGE_VERSION__}</div>
               </div>
-              <button className="menu-item" onClick={() => { save(); setShowOpen(false); }}>Save show</button>
+              <button className="menu-item" title={native.showPath ? `Save to ${native.showPath}` : 'Choose where to save the show'} onClick={() => { save(); setShowOpen(false); }}>Save show</button>
+              {EMBEDDED && <button className="menu-item" onClick={() => { save(true); setShowOpen(false); }}>Save show as…</button>}
+              {EMBEDDED && <button className="menu-item" title="Merge keeps a copy of the show every 5 minutes for a week" onClick={() => { setShowOpen(false); setBackupsOpen(true); sendNative({ type: 'show.backups.list' }); }}>Restore a backup…</button>}
               <button className="menu-item" onClick={() => { setShowOpen(false); EMBEDDED ? sendNative({ type: 'show.open' }) : fileRef.current?.click(); }}>{EMBEDDED ? 'Open show…' : 'Load show…'}</button>
               <button className="menu-item" title="Make a show from a Logic Pro project (replaces the current show)" onClick={() => { setShowOpen(false); EMBEDDED ? sendNative({ type: 'logic.open' }) : logicRef.current?.click(); }}>Import Logic project…</button>
+              <div className="row">
+                <button className="menu-item" disabled={!canUndo()} title="Undo the last change to the mix (⌘Z)" onClick={() => undo()}>↶ Undo</button>
+                <button className="menu-item" disabled={!canRedo()} title="Redo (⇧⌘Z)" onClick={() => redo()}>↷ Redo</button>
+              </div>
               <div className="ws-menu-title">Emergency</div>
               <button className="menu-item" role="menuitemcheckbox" aria-checked={!!s.pluginsBypassed} title="Bypass every plugin at once (each plugin's own bypass is kept, and comes back when you turn this off). Assignable to a user key." onClick={() => s.dispatch({ type: 'plugins.bypassAll', args: {} })}>
                 {s.pluginsBypassed ? '✓ ' : ''}Bypass all plugins
@@ -561,6 +575,7 @@ export function App() {
       {err && <div className="error-bar">Audio engine failed to start: {err}</div>}
       {native.notice && <div className="notice-bar">{native.notice}</div>}
       <MultitrackImport />
+      {backupsOpen && <BackupsDialog onClose={() => setBackupsOpen(false)} />}
       {native.stalled && (
         <div className="error-bar crash-bar">
           {native.stalled.plugin} on {native.stalled.strip} stalled the mixer.
@@ -657,6 +672,40 @@ function LockScreen() {
         >
           Hold to unlock
         </button>
+      </div>
+    </div>
+  );
+}
+
+/** Timed backups: pick one to open (it opens untitled; the current show is autosaved first). */
+function BackupsDialog({ onClose }: { onClose: () => void }) {
+  const list = useNative((n) => n.backups);
+  const [armed, setArmed] = useState<string | null>(null);
+  return (
+    <div className="lock-screen" role="dialog" aria-label="Restore a backup" onClick={onClose}>
+      <div className="lock-box backups-box" onClick={(e) => e.stopPropagation()}>
+        <div className="lock-title">Restore a backup</div>
+        <div className="hint">A copy of the show is kept every 5 minutes while it changes, for 7 days. Opening one replaces what is open now (click twice).</div>
+        <div className="backups-list">
+          {!list && <div className="hint">Loading…</div>}
+          {list && !list.length && <div className="hint">No backups yet.</div>}
+          {list?.map((b) => (
+            <button
+              key={b.file}
+              className={'menu-item' + (armed === b.file ? ' danger' : '')}
+              onClick={() => {
+                if (armed !== b.file) return setArmed(b.file);
+                sendNative({ type: 'show.backups.open', file: b.file });
+                onClose();
+              }}
+            >
+              {armed === b.file ? 'Click again to open ' : ''}
+              {b.file.replace(/\.merge\.json$/, '')}
+              <span className="hint"> · {new Date(b.time).toLocaleString()} · {Math.max(1, Math.round(b.size / 1024))} KB</span>
+            </button>
+          ))}
+        </div>
+        <button onClick={onClose}>Close</button>
       </div>
     </div>
   );

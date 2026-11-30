@@ -708,6 +708,25 @@ juce::File Engine::showFolder() const
     return dir;
 }
 
+bool Engine::writeAtomically (const juce::File& f, const juce::String& text)
+{
+    juce::TemporaryFile tmp (f);
+    return tmp.getFile().replaceWithText (text) && tmp.overwriteTargetFileWithTemporary();
+}
+
+juce::File Engine::writeBackup (const juce::File& dir, const juce::String& showName, const juce::String& text, int keepDays)
+{
+    dir.createDirectory();
+    const auto now = juce::Time::getCurrentTime();
+    const auto base = juce::File::createLegalFileName (showName.isNotEmpty() ? showName : juce::String ("Untitled show"));
+    auto f = dir.getChildFile (base + " " + now.formatted ("%Y-%m-%d %H-%M-%S") + ".merge.json");
+    if (! writeAtomically (f, text)) return {};
+    const auto cutoff = now - juce::RelativeTime::days (keepDays);
+    for (const auto& old : dir.findChildFiles (juce::File::findFiles, false, "*.merge.json"))
+        if (old.getLastModificationTime() < cutoff) old.deleteFile();
+    return f;
+}
+
 /** Show files on disk: autosave (reopen into the last show) and native Save As / Open dialogs,
     which the embedded web view can't do itself. */
 void Engine::handleShowMessage (int clientId, const juce::String& type, const juce::var& msg)
@@ -732,22 +751,53 @@ void Engine::handleShowMessage (int clientId, const juce::String& type, const ju
     }
     if (type == "show.surfaces.save")
     {
-        juce::TemporaryFile tmp (appData.getChildFile ("surfaces.json"));
-        if (tmp.getFile().replaceWithText (msg["text"].toString())) tmp.overwriteTargetFileWithTemporary();
+        writeAtomically (appData.getChildFile ("surfaces.json"), msg["text"].toString());
         return;
     }
     if (type == "show.presets.save")
     {
-        juce::TemporaryFile tmp (appData.getChildFile ("strip-presets.json"));
-        if (tmp.getFile().replaceWithText (msg["text"].toString())) tmp.overwriteTargetFileWithTemporary();
+        writeAtomically (appData.getChildFile ("strip-presets.json"), msg["text"].toString());
         return;
     }
+    const auto backups = appData.getChildFile ("Backups");
     if (type == "show.autosave")
     {
         // atomic: write a temp file then swap, so a crash mid-write never corrupts the show
-        juce::TemporaryFile tmp (autosave);
-        if (tmp.getFile().replaceWithText (msg["text"].toString()))
-            tmp.overwriteTargetFileWithTemporary();
+        const auto text = msg["text"].toString();
+        writeAtomically (autosave, text);
+        // and every 5 minutes (if it changed) a dated backup, kept for a week
+        const auto now = juce::Time::currentTimeMillis();
+        const auto hash = text.hashCode64();
+        if (now - lastBackupMs >= 5 * 60 * 1000 && hash != lastBackupHash)
+        {
+            lastBackupMs = now;
+            lastBackupHash = hash;
+            writeBackup (backups, msg["name"].toString(), text);
+        }
+    }
+    else if (type == "show.backups.list")
+    {
+        juce::Array<juce::var> list;
+        auto files = backups.findChildFiles (juce::File::findFiles, false, "*.merge.json");
+        std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
+        for (const auto& f : files)
+            list.add (obj ({ { "file", f.getFileName() }, { "time", (double) f.getLastModificationTime().toMilliseconds() }, { "size", (double) f.getSize() } }));
+        send (obj ({ { "type", "show.backups" }, { "list", list } }), clientId);
+    }
+    else if (type == "show.backups.open")
+    {
+        // only a file in the backups folder, by name
+        const auto f = backups.getChildFile (juce::File::createLegalFileName (msg["file"].toString()));
+        if (f.existsAsFile() && f.isAChildOf (backups))
+            send (obj ({ { "type", "show.opened" }, { "text", f.loadFileAsString() }, { "path", juce::var() }, { "backup", f.getFileName() } }), clientId);
+    }
+    else if (type == "show.save")
+    {
+        // Save: straight to the show's own file (the console sends Save As when it has none)
+        const juce::File f (msg["path"].toString());
+        const bool ok = juce::File::isAbsolutePath (msg["path"].toString()) && f.getParentDirectory().isDirectory()
+                        && writeAtomically (f, msg["text"].toString());
+        send (obj ({ { "type", "show.saved" }, { "ok", ok }, { "path", f.getFullPathName() } }), clientId);
     }
     else if (type == "show.loadAutosave")
     {
@@ -763,7 +813,7 @@ void Engine::handleShowMessage (int clientId, const juce::String& type, const ju
                                   auto f = fc.getResult();
                                   if (f == juce::File()) return;
                                   if (! f.getFileName().endsWithIgnoreCase (".json")) f = f.withFileExtension (".merge.json");
-                                  const bool ok = f.replaceWithText (text);
+                                  const bool ok = writeAtomically (f, text);
                                   send (obj ({ { "type", "show.saved" }, { "ok", ok }, { "path", f.getFullPathName() } }), clientId);
                               });
     }
@@ -780,7 +830,7 @@ void Engine::handleShowMessage (int clientId, const juce::String& type, const ju
                               [this, text, clientId] (const juce::FileChooser& fc) {
                                   auto f = fc.getResult();
                                   if (f == juce::File()) return;
-                                  const bool ok = f.replaceWithText (text);
+                                  const bool ok = writeAtomically (f, text);
                                   send (obj ({ { "type", "intel.saved" }, { "ok", ok }, { "name", f.getFileName() } }), clientId);
                               });
     }

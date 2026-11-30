@@ -1324,3 +1324,5 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .lock-title { font-size: 18px; font-weight: 700; letter-spacing: 0.04em; }
 .lock-hold { position: relative; overflow: hidden; padding: 12px 16px; font-weight: 700; touch-action: none; user-select: none;
   background: linear-gradient(to right, var(--accent, #3b82f6) var(--held, 0%), transparent var(--held, 0%)); }
+.backups-box { max-width: 520px; width: calc(100vw - 32px); text-align: left; }
+.backups-list { max-height: 50vh; overflow: auto; display: flex; flex-direction: column; gap: 2px; }

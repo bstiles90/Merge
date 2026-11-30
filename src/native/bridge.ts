@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import { buildMixPlan } from '../core/plan';
 import { setNativePlugins, type PluginFormat } from '../core/plugins';
 import { parseShow, serializeShow, stateOnly, useConsole } from '../core/store';
+import { withoutHistory } from '../core/history';
 import { importLogic } from '../core/logicImport';
 import { crashNotice, setSlotOffline, type CrashedPlugin } from '../core/pluginOff';
 import { loadPresets, setPresetStorage } from '../core/stripPresets';
@@ -122,6 +123,8 @@ interface NativeState {
   crashed?: boolean;
   /** the plugin blamed for that crash, until it's found in the show and switched off */
   crashedPlugin?: CrashedPlugin;
+  /** timed show backups on disk, newest first (asked for by the restore menu) */
+  backups?: { file: string; time: number; size: number }[];
   /** a plugin stalled a mixer worker: offer to switch it off */
   stalled?: { slotId: string; plugin: string; strip: string };
   /** sequential plugin loading in progress */
@@ -333,11 +336,12 @@ function flushSlots() {
   const p = new Map(pendingSlots);
   pendingSlots.clear();
   const fix = (list: InsertSlot[]) => (list.some((i) => p.has(i.id)) ? list.map((i) => (p.has(i.id) ? { ...i, ...p.get(i.id) } : i)) : list);
-  useConsole.getState().update((s) => ({
+  // what the engine reports back (plugin settings, a name) isn't an undo step
+  withoutHistory(() => useConsole.getState().update((s) => ({
     channels: s.channels.map((c) => (c.inserts.some((i) => p.has(i.id)) ? { ...c, inserts: fix(c.inserts) } : c)),
     buses: s.buses.map((b) => (b.inserts.some((i) => p.has(i.id)) ? { ...b, inserts: fix(b.inserts) } : b)),
     main: s.main.inserts.some((i) => p.has(i.id)) ? { ...s.main, inserts: fix(s.main.inserts) } : s.main,
-  }));
+  })));
 }
 
 /** Live plugin info (loading, params, window open) for the UI, applied in batches too. */
@@ -610,10 +614,18 @@ function onMessage(m: any) {
         }
       }
       break;
+    case 'show.backups':
+      useNative.setState({ backups: Array.isArray(m.list) ? m.list : [] });
+      break;
     case 'show.opened':
       try {
         useConsole.getState().loadShow(parseShow(m.text));
-        useNative.setState({ showPath: m.path, notice: `Opened ${String(m.path).split(/[\\/]/).pop()}` });
+        // a backup opens untitled: Save asks where, so it never overwrites the show it came from by surprise
+        useNative.setState(
+          m.backup
+            ? { showPath: undefined, notice: `Restored backup ${m.backup}. Save it to keep it.` }
+            : { showPath: m.path, notice: `Opened ${String(m.path).split(/[\\/]/).pop()}` },
+        );
       } catch (err) {
         useNative.setState({ notice: `Could not open show: ${err}` });
       }
@@ -650,7 +662,7 @@ function scheduleAutosave() {
   if (autosaveTimer) return;
   autosaveTimer = setTimeout(() => {
     autosaveTimer = null;
-    sendNative({ type: 'show.autosave', text: serializeShow(stateOnly(useConsole.getState())) });
+    sendNative({ type: 'show.autosave', name: useConsole.getState().showName, text: serializeShow(stateOnly(useConsole.getState())) });
   }, 3000);
 }
 

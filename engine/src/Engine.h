@@ -84,6 +84,16 @@ private:
     void startVirtual();
     void handleShowMessage (int clientId, const juce::String& type, const juce::var& msg);
     juce::File showFolder() const;
+    /** timed show backups (every 5 minutes while the show changes, kept 7 days) */
+    juce::int64 lastBackupMs = 0;
+    juce::int64 lastBackupHash = 0;
+public:
+    /** Write `text` to `f` through a temporary file, so a crash mid-write never leaves half a show. */
+    static bool writeAtomically (const juce::File& f, const juce::String& text);
+    /** Keep a backup of `text` in `dir` (named after the show and the time) and delete backups older
+        than `keepDays`. Returns the backup file. */
+    static juce::File writeBackup (const juce::File& dir, const juce::String& showName, const juce::String& text, int keepDays = 7);
+private:
     void handleTransport (int clientId, const juce::var& msg);
     void finishRecording (int clientId);
 
