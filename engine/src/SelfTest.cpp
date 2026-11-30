@@ -1308,11 +1308,15 @@ void testAudioUnitSidechain (const juce::String& auPath)
     e.mixer().prepare (kSr, kBlock, 0, 4);
     e.host().setAudioConfig (kSr, kBlock);
     check (e.host().scanFile (auPath), "scan finds the Audio Unit", auPath);
-    juce::String pluginId;
+    juce::String pluginId, seen;
     if (auto* list = e.host().describePlugins().getArray())
         for (auto& d : *list)
-            if (d["name"].toString() == "Merge Test Gain" && d["id"].toString().startsWith ("audiounit:")) pluginId = d["id"].toString();
-    check (pluginId.isNotEmpty(), "Audio Unit listed with an audiounit: id", pluginId);
+        {
+            seen << d["id"].toString() << " (" << d["name"].toString() << "); ";
+            // the AU's name may carry its maker ("Merge: Merge Test Gain")
+            if (d["format"].toString() == "audiounit" && d["name"].toString().containsIgnoreCase ("Test Gain")) pluginId = d["id"].toString();
+        }
+    check (pluginId.isNotEmpty(), "Audio Unit listed", pluginId.isNotEmpty() ? pluginId : seen);
     if (pluginId.isEmpty()) return;
     auto planMsg = [] (const juce::var& plan) {
         auto* o = new juce::DynamicObject();
