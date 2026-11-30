@@ -127,6 +127,8 @@ jobs:
       group: release-intelligence-beta
       cancel-in-progress: false
     needs: build
+    # only the main working branch (or a manual run) publishes the Intelligence Beta
+    if: github.event_name == 'workflow_dispatch' || github.ref_name == 'claude/live-audio-console-daw-9gm6h2'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

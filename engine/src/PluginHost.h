@@ -66,7 +66,9 @@ public:
     PluginHost();
     ~PluginHost() override;
 
-    void setAudioConfig (double sampleRate, int maxBlock);
+    /** New rate / block size for every loaded plugin. `force`: prepare them again even if nothing
+        changed (a new audio device: plugins start clean on the new device's audio thread). */
+    void setAudioConfig (double sampleRate, int maxBlock, bool force = false);
 
     // ---- scanning: each plugin file is scanned in a helper process (Merge --scan-one), so a
     //      plugin that hangs or crashes while loading can't freeze the app; it's skipped and listed

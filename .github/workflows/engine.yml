@@ -153,7 +153,12 @@ jobs:
       group: release-${{ (inputs.version || github.ref_type == 'tag') && 'stable' || 'beta' }}
       cancel-in-progress: false
     needs: build
-    if: github.event_name != 'pull_request'
+    # only the main working branch (and stable tags / manual runs) publishes: other branches, such as
+    # a Codex or experiment branch, still build and run every test but never replace a release
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' ||
+       github.ref_name == 'claude/live-audio-console-daw-9gm6h2')
     runs-on: ubuntu-24.04
     permissions:
       contents: write

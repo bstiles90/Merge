@@ -176,10 +176,18 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
     perfLastXruns = -1;
     mix.prepare (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(),
                  d->getActiveInputChannels().countNumberOfSetBits(), d->getActiveOutputChannels().countNumberOfSetBits());
-    plugins.setAudioConfig (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples());
+    // every device start (including a switch of input or output device): each plugin is reset and
+    // prepared again before the new device's first block, even if the rate and block size are unchanged
+    std::cout << "[device] starting " << d->getName() << " at " << (int) d->getCurrentSampleRate() << " Hz / "
+              << d->getCurrentBufferSizeSamples() << " samples: preparing plugins" << std::endl;
+    plugins.setAudioConfig (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(), true);
 }
 
-void Engine::audioDeviceStopped() { mix.release(); }
+void Engine::audioDeviceStopped()
+{
+    std::cout << "[device] stopped" << std::endl;
+    mix.release();
+}
 
 void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
                                                const juce::AudioIODeviceCallbackContext&)

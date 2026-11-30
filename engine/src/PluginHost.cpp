@@ -360,9 +360,9 @@ PluginHost::~PluginHost()
     slots.clear();
 }
 
-void PluginHost::setAudioConfig (double sr, int block)
+void PluginHost::setAudioConfig (double sr, int block, bool force)
 {
-    const bool changed = sr != sampleRate || block != maxBlock;
+    const bool changed = force || sr != sampleRate || block != maxBlock;
     sampleRate = sr;
     maxBlock = block;
     if (changed)
