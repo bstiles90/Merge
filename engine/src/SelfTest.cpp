@@ -1297,6 +1297,68 @@ void testSoakReport()
     parent.deleteRecursively();
 }
 
+/** The same plugin as an Audio Unit (macOS): the set-up that crashed FabFilter Pro-Q 4. On a bus
+    with no sidechain key, then a key chosen, taken away and chosen again, and on a mono channel;
+    each time real audio is rendered through it. `--au path/to/Merge Test Gain.component`. */
+void testAudioUnitSidechain (const juce::String& auPath)
+{
+    if (auPath.isEmpty()) return; // only where the Audio Unit is built (macOS CI)
+    std::cout << "Audio Unit hosting (sidechain)" << std::endl;
+    Engine e;
+    e.mixer().prepare (kSr, kBlock, 0, 4);
+    e.host().setAudioConfig (kSr, kBlock);
+    check (e.host().scanFile (auPath), "scan finds the Audio Unit", auPath);
+    juce::String pluginId;
+    if (auto* list = e.host().describePlugins().getArray())
+        for (auto& d : *list)
+            if (d["name"].toString() == "Merge Test Gain" && d["id"].toString().startsWith ("audiounit:")) pluginId = d["id"].toString();
+    check (pluginId.isNotEmpty(), "Audio Unit listed with an audiounit: id", pluginId);
+    if (pluginId.isEmpty()) return;
+    auto planMsg = [] (const juce::var& plan) {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("type", "plan");
+        o->setProperty ("plan", plan);
+        return juce::JSON::toString (juce::var (o));
+    };
+    // channel 1: a tone (the key source, not in the mix); bus 9 carries the plugin and has no
+    // input of its own, so what comes out of it is the key; `monoCh`: the plugin on mono channel 2
+    // (a tone, in the mix) instead
+    auto plan = [&] (const juce::String& sc, bool monoCh) {
+        juce::String chans;
+        for (int i = 0; i < 32; ++i)
+        {
+            const juce::String ins = (monoCh && i == 1) ? "[{\"id\":\"auM\",\"pluginId\":\"" + pluginId + "\",\"bypass\":false}]" : juce::String ("[]");
+            chans << (i ? "," : "") << "{\"src\":{\"kind\":\"" << (i == 0 || (monoCh && i == 1) ? "tone" : "none") << "\",\"freq\":1000},\"gain\":1,\"inserts\":" << ins
+                  << ",\"pan\":0,\"post\":1,\"main\":" << ((monoCh && i == 1) ? 1 : 0) << ",\"sends\":[],\"cue\":0}";
+        }
+        const juce::String bus = monoCh ? juce::String ("{\"id\":\"bus9\",\"out\":1,\"to\":\"main\",\"inserts\":[]}")
+                                        : "{\"id\":\"bus9\",\"out\":1,\"to\":\"main\",\"inserts\":[{\"id\":\"auB\",\"pluginId\":\"" + pluginId + "\",\"bypass\":false" + sc + "}]}";
+        return juce::JSON::parse ("{\"channels\":[" + chans + "],\"buses\":[" + bus + "],\"main\":{\"out\":1,\"inserts\":[]},"
+                                  "\"monitor\":{\"source\":\"main\",\"gain\":1},\"outputs\":[{\"src\":\"main\",\"side\":0},{\"src\":\"main\",\"side\":1}]}");
+    };
+    auto level = [&] (const juce::var& p, const char* slot) {
+        e.handleMessage (0, planMsg (p));
+        for (int i = 0; i < 500 && (e.host().numLoading() > 0 || ! e.host().find (slot)); ++i) pump (10);
+        e.handleMessage (0, planMsg (p)); // with the instance (and its sidechain set)
+        pump (30);
+        const float l = render (e.mixer(), 60, 20, 2)[0];
+        return std::isfinite (l) ? l : 99.0f;
+    };
+    const juce::String key = ",\"sc\":{\"src\":\"ch1\",\"post\":false}";
+    const float none1 = level (plan ("", false), "auB");
+    check (e.host().find ("auB") != nullptr, "the Audio Unit loads on a bus with no sidechain key (and renders)");
+    const float keyed1 = level (plan (key, false), "auB");
+    const float none2 = level (plan ("", false), "auB");
+    const float keyed2 = level (plan (key, false), "auB");
+    const auto ins = e.host().find ("auB");
+    check (ins != nullptr && ins->hasSidechainInput(), "the Audio Unit's sidechain input is detected");
+    check (none1 < 1e-4f && keyed1 > 0.05f && none2 < 1e-4f && keyed2 > 0.05f,
+           "Audio Unit sidechain: no key, key chosen, key removed, key chosen again (audio right each time, no crash)",
+           "none " + juce::String (none1, 4) + ", key " + juce::String (keyed1, 4) + ", none " + juce::String (none2, 4) + ", key " + juce::String (keyed2, 4));
+    const float mono = level (plan ("", true), "auM");
+    check (mono > 0.05f && mono < 2.0f, "the Audio Unit on a mono channel passes its audio", juce::String (mono, 4));
+}
+
 /** A hang leaves a trace: the watchdog logs a message thread that stops responding. */
 void testHangWatchdog()
 {
@@ -1370,6 +1432,8 @@ int runSelfTest (const juce::StringArray& args)
 {
     const int pi = args.indexOf ("--plugin");
     const auto pluginPath = pi >= 0 ? args[pi + 1].unquoted() : juce::String();
+    const int ai = args.indexOf ("--au");
+    const auto auPath = ai >= 0 ? args[ai + 1].unquoted() : juce::String();
     std::cout << "Merge Engine self-test" << std::endl;
     testProtocolBasics();
     testBigMessages();
@@ -1384,6 +1448,7 @@ int runSelfTest (const juce::StringArray& args)
     testStereoChannels();
     testTruePeak();
     testPluginHosting (pluginPath);
+    testAudioUnitSidechain (auPath);
     testWebSocketRoundTrip();
     testHangWatchdog();
     testCriticalPath();

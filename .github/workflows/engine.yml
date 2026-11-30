@@ -68,7 +68,18 @@ jobs:
 
       - name: Self-test (macOS)
         if: runner.os == 'macOS'
-        run: engine/build/MergeEngine_artefacts/Release/Merge.app/Contents/MacOS/Merge --selftest --plugin "$PWD/engine/build/testplugin/MergeTestGain_artefacts/Release/VST3/Merge Test Gain.vst3"
+        run: |
+          # the test plugin as an Audio Unit too: install it where macOS registers AUs, so the
+          # self-test hosts a real AU (sidechain on/off, mono) the way it hosts FabFilter, Waves...
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          rm -rf ~/Library/Audio/Plug-Ins/Components/"Merge Test Gain.component"
+          cp -R "engine/build/testplugin/MergeTestGain_artefacts/Release/AU/Merge Test Gain.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -a | grep -i "Mrge" || true
+          auval -v aufx MtGn Mrge | tail -5 || true
+          engine/build/MergeEngine_artefacts/Release/Merge.app/Contents/MacOS/Merge --selftest \
+            --plugin "$PWD/engine/build/testplugin/MergeTestGain_artefacts/Release/VST3/Merge Test Gain.vst3" \
+            --au "$HOME/Library/Audio/Plug-Ins/Components/Merge Test Gain.component"
 
       - name: Self-test (Windows)
         if: runner.os == 'Windows'

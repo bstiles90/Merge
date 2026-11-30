@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultState } from './defaults';
 import { buildMixPlan } from './plan';
 import { setSlotOffline, crashNotice } from './pluginOff';
+import type { InsertSlot } from './types';
 
 describe('switching a crashed plugin off', () => {
   const base = () => {
@@ -45,7 +46,7 @@ describe('a crashing plugin is switched off everywhere', () => {
     const { setPluginOffEverywhere } = await import('./pluginOff');
     const { defaultState } = await import('./defaults');
     const d = defaultState();
-    const ins = (id: string, pluginId: string) => ({ id, pluginId, bypass: false, params: {} });
+    const ins = (id: string, pluginId: string): InsertSlot => ({ id, pluginId, bypass: false, params: {} });
     const s = {
       ...d,
       channels: d.channels.map((c, i) => (i === 0 ? { ...c, name: 'Kick', inserts: [ins('a', 'au:proq4'), ins('b', 'au:other')] } : c)),
