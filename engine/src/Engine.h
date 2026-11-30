@@ -8,6 +8,7 @@
 #include "MidiPorts.h"
 #include "WebSocketServer.h"
 #include "Osc.h"
+#include "Soak.h"
 
 namespace merge
 {
@@ -74,6 +75,7 @@ private:
                                            const juce::AudioIODeviceCallbackContext&) override;
     void audioDeviceAboutToStart (juce::AudioIODevice*) override;
     void audioDeviceStopped() override;
+    void audioDeviceError (const juce::String& message) override;
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
 
@@ -144,6 +146,13 @@ private:
     friend class HangWatchdog;
     juce::ThreadPool jobs { 2 };                       // waveform overviews
     OscControl osc;                                    // OSC control (Companion, TouchOSC), off by default
+    // soak-test reporting: per-block load histogram (audio thread: one atomic add) and the recorder
+    LoadHistogram loadHist;
+    SoakRecorder soak;
+    juce::File soakParent() const;
+    void soakSecond (double avg, double peak, int blocks, int late, int xruns, int disk, bool noAudio, int stuckMs, double pathShare, bool playing);
+    void handleSoakMessage (int clientId, const juce::String& type, const juce::var& msg);
+    bool soakWasNoAudio = false, soakWasStuck = false, soakWasRecOverrun = false, soakPdcOver = false, quitting = false;
     /** Apply the saved OSC setting; returns the status for the console. */
     juce::var applyOsc();
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);

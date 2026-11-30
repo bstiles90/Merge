@@ -1336,3 +1336,16 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .cue-notes { display: block; margin-top: 2px; width: 100%; font-size: var(--fs-sm); }
 .cue-changes { margin: 0; padding-left: 1.1em; max-height: 40vh; overflow: auto; font-size: var(--fs-sm); }
 .cue-changes li { margin: 2px 0; }
+
+/* ---- Soak test */
+.soak-chip { background: var(--surface-2, #1c1c1f); border: 1px solid var(--mute); color: inherit; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; letter-spacing: 0.04em; }
+.soak-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--mute); margin-right: 6px; animation: blink 1s steps(2) infinite; }
+.soak-box { max-width: 560px; width: calc(100vw - 32px); text-align: left; }
+.soak-box.wide { max-width: 1040px; height: calc(100vh - 48px); }
+.soak-live { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.soak-live > div { display: flex; flex-direction: column; border: 1px solid var(--border-subtle); border-radius: 8px; padding: 8px; }
+.soak-live b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.soak-frame { flex: 1; width: 100%; min-height: 0; border: 1px solid var(--border-subtle); border-radius: 8px; }
+.soak-verdict { font-weight: 800; padding: 4px 10px; border-radius: 6px; color: #fff; }
+.soak-verdict.ok { background: #0aac23; }
+.soak-verdict.bad { background: #dc3c3d; }

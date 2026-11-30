@@ -11,6 +11,7 @@ import { withoutHistory } from '../core/history';
 import { clipFiles, describeMissing, missingPlugins, relinkClips } from '../core/portable';
 import { getPlugin } from '../core/plugins';
 import { oscCalls } from '../control/osc';
+import type { SoakReport } from '../core/soakReport';
 import { importLogic } from '../core/logicImport';
 import { crashNotice, setSlotOffline, type CrashedPlugin } from '../core/pluginOff';
 import { loadPresets, setPresetStorage } from '../core/stripPresets';
@@ -130,6 +131,9 @@ interface NativeState {
   missingMedia?: string[];
   /** plugins in the open show that this computer doesn't have, e.g. "Pro-Q 3 (Kick, Snare)" */
   missingPlugins?: string;
+  /** soak-test recording state (engine), and the last report it sent */
+  soak?: { active: boolean; name?: string; elapsed?: number; folder?: string; events?: number };
+  soakReport?: SoakReport | null;
   /** OSC control (Setup → Surfaces): listening state from the engine */
   osc?: { enabled: boolean; port: number; listening: boolean; error?: string; last?: string };
   /** timed show backups on disk, newest first (asked for by the restore menu) */
@@ -482,7 +486,7 @@ function onMessage(m: any) {
       break;
     }
     case 'perf':
-      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads, multicore: m.multicore, stalledOff: m.stalledOff, stuckMs: m.stuckMs, stuckIn: m.stuckIn, noBlocks: m.noBlocks, top: m.top, path: m.path, pdc: m.pdc, pdcCap: m.pdcCap, latent: m.latent, at: performance.now() } });
+      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads, multicore: m.multicore, stalledOff: m.stalledOff, stuckMs: m.stuckMs, stuckIn: m.stuckIn, noBlocks: m.noBlocks, top: m.top, path: m.path, pdc: m.pdc, pdcCap: m.pdcCap, latent: m.latent, at: performance.now() }, ...(m.soak ? { soak: m.soak } : {}) });
       break;
     case 'mix.stalled': {
       // strips: channels 0..63, then buses as 64 + bus
@@ -545,6 +549,15 @@ function onMessage(m: any) {
       break;
     case 'surfaces':
       receiveSurfaceSettings(m.text ?? null);
+      break;
+    case 'soak.status':
+      useNative.setState({ soak: m.status });
+      break;
+    case 'soak.report':
+      useNative.setState({ soakReport: m.report && typeof m.report === 'object' ? (m.report as SoakReport) : null });
+      break;
+    case 'soak.exported':
+      useNative.setState({ notice: m.ok ? `Soak report saved: ${String(m.path).split(/[\\/]/).pop()}` : 'Could not save the soak report' });
       break;
     case 'osc.status':
       useNative.setState({ osc: { enabled: !!m.enabled, port: m.port, listening: !!m.listening, error: m.error || undefined, last: useNative.getState().osc?.last } });
@@ -751,6 +764,7 @@ export function connectNative(url = useNative.getState().url): Promise<void> {
         setSurfaceSaver((text) => sendNative({ type: 'show.surfaces.save', text }));
         sendNative({ type: 'show.surfaces.load' });
         sendNative({ type: 'osc.get' });
+        sendNative({ type: 'soak.status' }); // a soak run that was going when Merge quit carries on
       }
       attachNative(sendNative); // MIDI for surfaces goes through the engine
       lastPlanJson = '';

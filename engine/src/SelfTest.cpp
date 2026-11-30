@@ -1249,6 +1249,50 @@ void testOsc()
     osc.listen (0);
 }
 
+/** Soak-test report: samples and events on disk, read back into stats and pass/fail checks. */
+void testSoakReport()
+{
+    std::cout << "Soak report" << std::endl;
+    const auto parent = juce::File::createTempFile ("merge-soak");
+    parent.createDirectory();
+    LoadHistogram hist;
+    SoakRecorder rec;
+    check (rec.start (parent, "system notes", "Test run") && rec.active(), "a soak run starts and records to its own folder");
+    for (int i = 0; i < 120; ++i)
+    {
+        for (int b = 0; b < 750; ++b) hist.add (b < 740 ? 0.30 : 0.70); // per-block load: mostly 30%, some 70%
+        SoakRecorder::Sample s;
+        s.avg = 0.31; s.peak = i == 60 ? 1.2 : 0.7; s.blocks = 750; s.late = i == 60 ? 1 : 0; s.xruns = 0;
+        s.memoryMB = 300; s.pathShare = 0.4; s.playing = true;
+        rec.addSample (s, hist);
+    }
+    rec.addEvent ("warning", "late", "1 audio block over its time budget");
+    const auto folder = rec.currentFolder();
+    rec.stop();
+    check (! rec.active() && ! parent.getChildFile ("active.txt").existsAsFile(), "stopping ends the run");
+    const auto r = SoakRecorder::report (folder);
+    auto checkNamed = [&] (const juce::String& name) { for (auto& c : *r["checks"].getArray()) if (c["name"].toString() == name) return c["pass"]; return juce::var(); };
+    check ((int) r["samples"] == 120 && (double) r["late"] == 1 && std::abs ((double) r["dsp"]["peak"] - 1.2) < 1e-6,
+           "the report totals the samples (seconds, late blocks, peak load)", juce::JSON::toString (r["dsp"], true).substring (0, 120));
+    check (std::abs ((double) r["dsp"]["p50"] - 0.32) < 1e-6 && std::abs ((double) r["dsp"]["p99"] - 0.72) < 1e-6,
+           "DSP percentiles come from the per-block histogram", r["dsp"]["p50"].toString() + " / " + r["dsp"]["p99"].toString());
+    check (! (bool) checkNamed ("Deadline misses") && (bool) checkNamed ("Audio dropouts") && checkNamed ("Memory growth").isVoid() && ! (bool) r["pass"],
+           "a late block fails the run; memory growth needs a longer run");
+
+    // a run that was active when Merge quit carries on, and says Merge restarted
+    SoakRecorder again;
+    check (again.start (parent, "", "Second") , "a second run starts");
+    const auto second = again.currentFolder();
+    SoakRecorder after;
+    check (after.resumeIfActive (parent) && after.currentFolder() == second, "a run active when Merge quit resumes on the next start");
+    after.stop();
+    const auto r2 = SoakRecorder::report (second);
+    check (r2["events"].size() >= 2 && r2["events"][1]["kind"].toString() == "restart",
+           "the restart is in the report's events", r2["events"].size() > 1 ? r2["events"][1]["text"].toString() : juce::String());
+    check (SoakRecorder::processMemoryMB() > 1, "the process's memory can be read", juce::String (SoakRecorder::processMemoryMB(), 1) + " MB");
+    parent.deleteRecursively();
+}
+
 /** A hang leaves a trace: the watchdog logs a message thread that stops responding. */
 void testHangWatchdog()
 {
@@ -1341,6 +1385,7 @@ int runSelfTest (const juce::StringArray& args)
     testCriticalPath();
     testShowFiles();
     testOsc();
+    testSoakReport();
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURE(S)") << std::endl;
     return failures;
 }

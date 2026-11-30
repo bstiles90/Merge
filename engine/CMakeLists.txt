@@ -72,6 +72,7 @@ target_sources(MergeEngine PRIVATE
   src/Main.cpp
   src/Engine.cpp
   src/Osc.cpp
+  src/Soak.cpp
   src/Mixer.cpp
   src/CrashGuard.cpp
   src/MidiPorts.cpp

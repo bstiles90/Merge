@@ -208,6 +208,8 @@ Engine::Engine()
 
 Engine::~Engine()
 {
+    quitting = true; // closing the device on the way out isn't an interruption (a soak run resumes next launch)
+    if (soak.active()) soak.addEvent ("warning", "quit", "Merge quit during the soak test");
     watchdog.reset();
     stopTimer();
     netMidi.send = nullptr;
@@ -248,6 +250,9 @@ bool Engine::start (const Options& opt)
     }
     crash::install (culprit);
     startWatchdog();
+    // a soak test that was running when Merge last quit carries on (not for the self-test's virtual engines)
+    if (! opt.virtualDevice && soak.resumeIfActive (soakParent()) && crashedLastRun)
+        soak.addEvent ("error", "crash", "Merge crashed" + (crashedPlugin.isObject() ? " in " + crashedPlugin["name"].toString() : juce::String()));
     if (! opt.virtualDevice)
     {
         auto saved = juce::parseXML (settingsFile);
@@ -272,6 +277,81 @@ void Engine::startVirtual()
     plugins.setAudioConfig (virtualDevice->sampleRate, virtualDevice->block);
     if (! lastPlan.isVoid()) applyPlan (lastPlan);
     virtualDevice->startThread (juce::Thread::Priority::high);
+}
+
+juce::File Engine::soakParent() const
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile (MERGE_DATA_FOLDER "/Soak");
+}
+
+void Engine::soakSecond (double avg, double peak, int blocks, int late, int xruns, int disk, bool noAudio, int stuckMs, double pathShare, bool playing)
+{
+    SoakRecorder::Sample s;
+    s.avg = avg; s.peak = peak; s.blocks = blocks; s.late = late; s.xruns = xruns; s.disk = disk; s.noAudio = noAudio;
+    s.stuckMs = stuckMs; s.pathShare = pathShare; s.playing = playing; s.threads = mix.getThreads();
+    s.recording = mix.isRecording();
+    s.recOverrun = s.recording && mix.recordOverrun();
+    s.memoryMB = SoakRecorder::processMemoryMB();
+    soak.addSample (s, loadHist);
+    // timestamped warnings and errors: once per episode, not once a second
+    if (late > 0) soak.addEvent ("warning", "late", juce::String (late) + " audio block(s) over their time budget (peak load " + juce::String (juce::roundToInt (peak * 100)) + "%)");
+    if (xruns > 0) soak.addEvent ("error", "xrun", juce::String (xruns) + " dropout(s) reported by the audio device");
+    if (disk > 0) soak.addEvent ("warning", "disk", juce::String (disk) + " playback read(s) missed (disk too slow)");
+    if (noAudio != soakWasNoAudio) soak.addEvent (noAudio ? "error" : "info", noAudio ? "no-audio" : "audio-back", noAudio ? "The audio device stopped asking for audio" : "The audio device is delivering audio again");
+    if ((stuckMs > 0) != soakWasStuck)
+        soak.addEvent (stuckMs > 0 ? "error" : "info", stuckMs > 0 ? "plugin-stuck" : "unstuck",
+                       stuckMs > 0 ? "Audio stuck for over a second in " + crash::describe (crash::audioThreadTag()) : "Audio running again");
+    if (s.recOverrun && ! soakWasRecOverrun) soak.addEvent ("error", "record-error", "Recording: the disk is not keeping up, audio dropped");
+    soakWasNoAudio = noAudio;
+    soakWasStuck = stuckMs > 0;
+    soakWasRecOverrun = s.recOverrun;
+}
+
+void Engine::handleSoakMessage (int clientId, const juce::String& type, const juce::var& msg)
+{
+    if (type == "soak.start")
+    {
+        soakWasNoAudio = soakWasStuck = soakWasRecOverrun = soakPdcOver = false;
+        soak.start (soakParent(), systemReport(), msg["name"].toString());
+        if (auto* d = devices.getCurrentAudioDevice())
+            soak.addEvent ("info", "device", d->getTypeName() + " / " + d->getName() + " at " + juce::String ((int) d->getCurrentSampleRate()) + " Hz, "
+                                                + juce::String (d->getCurrentBufferSizeSamples()) + " samples, " + juce::String (mix.getThreads()) + " mixer thread(s)");
+    }
+    else if (type == "soak.stop") soak.stop();
+    else if (type == "soak.event") soak.addEvent ("info", "note", msg["text"].toString()); // the engineer's own note
+    else if (type == "soak.report")
+    {
+        // the run in progress, else the last one; worked out off the message thread (a day is 86,400 rows)
+        const auto dir = soak.active() ? soak.currentFolder() : SoakRecorder::lastFolder (soakParent());
+        std::weak_ptr<bool> ok = alive;
+        jobs.addJob ([this, dir, ok, clientId] {
+            auto r = dir == juce::File() ? juce::var() : SoakRecorder::report (dir);
+            juce::MessageManager::callAsync ([this, ok, clientId, r] {
+                if (! ok.expired()) send (obj ({ { "type", "soak.report" }, { "report", r } }), clientId);
+            });
+        });
+    }
+    else if (type == "soak.export")
+    {
+        // the report page the console made, saved where the engineer chooses
+        const auto html = msg["html"].toString();
+        const auto name = juce::File::createLegalFileName (msg["name"].toString().isNotEmpty() ? msg["name"].toString() : juce::String ("Merge soak report")) + ".html";
+        chooser = std::make_unique<juce::FileChooser> ("Save soak report", juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile (name), "*.html");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this, html, clientId] (const juce::FileChooser& fc) {
+                                  auto f = fc.getResult();
+                                  if (f == juce::File()) return;
+                                  if (! f.hasFileExtension ("html")) f = f.withFileExtension ("html");
+                                  const bool ok = writeAtomically (f, html);
+                                  send (obj ({ { "type", "soak.exported" }, { "ok", ok }, { "path", f.getFullPathName() } }), clientId);
+                              });
+    }
+    else if (type == "soak.reveal")
+    {
+        const auto dir = soak.active() ? soak.currentFolder() : SoakRecorder::lastFolder (soakParent());
+        if (dir.isDirectory()) dir.revealToUser();
+    }
+    send (obj ({ { "type", "soak.status" }, { "status", soak.status() } }), clientId);
 }
 
 juce::var Engine::applyOsc()
@@ -336,11 +416,20 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
     std::cout << "[device] starting " << d->getName() << " at " << (int) d->getCurrentSampleRate() << " Hz / "
               << d->getCurrentBufferSizeSamples() << " samples: preparing plugins" << std::endl;
     plugins.setAudioConfig (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(), true);
+    soak.addEvent ("info", "device-started", d->getTypeName() + " / " + d->getName() + " started at " + juce::String ((int) d->getCurrentSampleRate())
+                                                 + " Hz, " + juce::String (d->getCurrentBufferSizeSamples()) + " samples");
+}
+
+void Engine::audioDeviceError (const juce::String& message)
+{
+    std::cout << "[device] error: " << message << std::endl;
+    soak.addEvent ("error", "device-error", "Audio device error: " + message);
 }
 
 void Engine::audioDeviceStopped()
 {
     std::cout << "[device] stopped" << std::endl;
+    if (! quitting) soak.addEvent ("error", "device-stopped", "Audio device stopped");
     mix.release();
 }
 
@@ -358,6 +447,7 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn
     if (load > perfLoadPeak.load (std::memory_order_relaxed)) perfLoadPeak.store (load, std::memory_order_relaxed);
     perfBlocks.fetch_add (1, std::memory_order_relaxed);
     if (load > 1.0) perfOverruns.fetch_add (1, std::memory_order_relaxed);
+    loadHist.add (load); // soak report percentiles: one relaxed atomic add
 }
 
 /** The heaviest chain of strips that must run one after another (a channel, the buses it feeds
@@ -514,6 +604,13 @@ void Engine::reportPerformance()
         perf.getDynamicObject()->setProperty ("stuckMs", juce::roundToInt (stuckMs));
         perf.getDynamicObject()->setProperty ("stuckIn", crash::nameOf (crash::audioThreadTag()));
     }
+    if (soak.active())
+    {
+        soakSecond (avg, peak, blocks, overruns, xruns, disk, (bool) perf["noBlocks"], stuckMs > 1000 ? juce::roundToInt (stuckMs) : 0, (double) path["share"], playing);
+        if (pdcWanted > pdcCap && ! soakPdcOver) soak.addEvent ("warning", "pdc", "Delay compensation over the limit: " + juce::String (pdcWanted) + " samples wanted, " + juce::String (pdcCap) + " possible");
+        soakPdcOver = pdcWanted > pdcCap;
+        perf.getDynamicObject()->setProperty ("soak", soak.status());
+    }
     send (perf);
 }
 
@@ -539,6 +636,15 @@ juce::StringArray Engine::splitIntoChunks (const juce::String& text, int id)
 void Engine::send (const juce::var& msg, int clientId)
 {
     if (extraSink) extraSink (msg);
+    if (soak.active())
+    {
+        // failures other parts of the engine report to the console go into the soak log too
+        const auto type = msg["type"].toString();
+        if (type == "insert.error") soak.addEvent ("error", "plugin-error", "Plugin " + msg["slotId"].toString() + ": " + msg["message"].toString());
+        else if (type == "mix.stalled") soak.addEvent ("error", "stall", "Plugin " + msg["plugin"].toString() + " stalled a mixer thread (strip " + msg["channel"].toString() + "): multi-core switched off");
+        else if (type == "record.done" && (bool) msg["overrun"]) soak.addEvent ("error", "record-error", "Recording finished with dropped audio (disk overrun)");
+        else if (type == "error") soak.addEvent ("error", "engine-error", msg["message"].toString());
+    }
     const auto text = juce::JSON::toString (msg, true);
     auto deliver = [this, clientId] (const juce::String& t) {
         if (clientId) ws.sendTo (clientId, t);
@@ -637,6 +743,7 @@ void Engine::handleMessage (int clientId, const juce::String& text)
         send (applyOsc(), clientId);
     }
     else if (type == "osc.get") send (applyOsc(), clientId);
+    else if (type.startsWith ("soak.")) handleSoakMessage (clientId, type, msg);
     else if (type.startsWith ("show.") || type == "logic.open" || type == "media.import" || type == "media.check" || type == "media.relink" || type == "diag.save" || type == "intel.save") handleShowMessage (clientId, type, msg); // file dialogs
     else if (type == "transport") handleTransport (clientId, msg);
     else if (type == "media.peaks")
@@ -771,6 +878,10 @@ bool Engine::writeDiagnostics (const juce::File& zip, const juce::File& appData,
     for (const auto* name : { "merge.log", "merge.previous.log", "crash-plugin.txt", "current-show.merge.json", "surfaces.json", "osc.json" })
         if (const auto f = appData.getChildFile (name); f.existsAsFile() && f.getSize() < 50 * 1024 * 1024)
             b.addFile (f, 9, name);
+    // the latest soak-test run, if there is one
+    if (const auto soakDir = SoakRecorder::lastFolder (appData.getChildFile ("Soak")); soakDir.isDirectory())
+        for (const auto& f : soakDir.findChildFiles (juce::File::findFiles, false))
+            if (f.getSize() < 50 * 1024 * 1024) b.addFile (f, 9, "soak/" + f.getFileName());
    #if JUCE_MAC
     // macOS crash reports for Merge from the last week (newest 5)
     auto reports = juce::File ("~/Library/Logs/DiagnosticReports").findChildFiles (juce::File::findFiles, false, "Merge*");

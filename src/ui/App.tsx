@@ -15,6 +15,7 @@ import { bootEngine, useEngine } from './useEngine';
 import { useShallow } from 'zustand/react/shallow';
 import type { InsertSlot } from '../core/types';
 import { setSlotOffline } from '../core/pluginOff';
+import { SoakChip, SoakDialog } from './SoakPanel';
 import { canRedo, canUndo, installHistory, onHistoryChange, redo, undo } from '../core/history';
 import { relinkMedia, saveDiagnostics, sendNative, startEmbedded, useNative, type NativePerf } from '../native/bridge';
 import { EMBEDDED } from '../native/embedded';
@@ -392,6 +393,7 @@ export function App() {
   const [confirmNew, setConfirmNew] = useState(false);
   const [showOpen, setShowOpen] = useState(false);
   const [backupsOpen, setBackupsOpen] = useState(false);
+  const [soakOpen, setSoakOpen] = useState(false);
   const showRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!showOpen) return;
@@ -456,6 +458,7 @@ export function App() {
             SOLO
           </button>
         )}
+        <SoakChip onOpen={() => setSoakOpen(true)} />
         {s.safeMode && (
           <button className="emergency-chip" onClick={() => s.dispatch({ type: 'plugins.safeMode', args: {} })} title="Safe mode: no plugins are loaded (the show keeps them and their settings). Click to load them again.">
             SAFE MODE
@@ -506,6 +509,7 @@ export function App() {
                 Lock console
               </button>
               <div className="ws-menu-title">File</div>
+              {EMBEDDED && <button className="menu-item" title="Record a long real-world run (DSP load, dropouts, memory, stalls, device interruptions) and get a pass/fail report" onClick={() => { setShowOpen(false); setSoakOpen(true); }}>Soak test…</button>}
               {EMBEDDED && <button className="menu-item" title="One zip with the logs, crash notes, computer and audio setup, plugin list and this show (no audio), to send when something goes wrong" onClick={() => { setShowOpen(false); saveDiagnostics(); }}>Save diagnostics…</button>}
               <button
                 className={'menu-item' + (confirmNew ? ' danger' : '')}
@@ -577,6 +581,7 @@ export function App() {
       {native.notice && <div className="notice-bar">{native.notice}</div>}
       <MultitrackImport />
       {backupsOpen && <BackupsDialog onClose={() => setBackupsOpen(false)} />}
+      {soakOpen && <SoakDialog onClose={() => setSoakOpen(false)} />}
       {native.missingMedia && (
         <div className="error-bar">
           {native.missingMedia.length} audio file{native.missingMedia.length > 1 ? 's' : ''} in this show could not be found ({native.missingMedia.slice(0, 3).map((f) => f.split(/[\\/]/).pop()).join(', ')}{native.missingMedia.length > 3 ? '…' : ''}).
