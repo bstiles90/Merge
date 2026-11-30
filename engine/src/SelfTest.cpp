@@ -1280,9 +1280,13 @@ void testSoakReport()
            "a late block fails the run; memory growth needs a longer run");
 
     // a run that was active when Merge quit carries on, and says Merge restarted
-    SoakRecorder again;
-    check (again.start (parent, "", "Second") , "a second run starts");
-    const auto second = again.currentFolder();
+    juce::File second;
+    {
+        // Merge quits with the run still going: its files close, the run stays marked active
+        SoakRecorder again;
+        check (again.start (parent, "", "Second"), "a second run starts");
+        second = again.currentFolder();
+    }
     SoakRecorder after;
     check (after.resumeIfActive (parent) && after.currentFolder() == second, "a run active when Merge quit resumes on the next start");
     after.stop();
