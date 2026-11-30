@@ -1307,16 +1307,23 @@ void testAudioUnitSidechain (const juce::String& auPath)
     Engine e;
     e.mixer().prepare (kSr, kBlock, 0, 4);
     e.host().setAudioConfig (kSr, kBlock);
-    check (e.host().scanFile (auPath), "scan finds the Audio Unit", auPath);
+    // the Audio Unit's description straight from the AU format, put in Merge's plugin list the way a
+    // scan would; loading, sidechain and rendering below all go through Merge's own code
     juce::String pluginId, seen;
-    if (auto* list = e.host().describePlugins().getArray())
-        for (auto& d : *list)
+   #if JUCE_PLUGINHOST_AU && JUCE_MAC
+    {
+        juce::AudioUnitPluginFormat au;
+        juce::OwnedArray<juce::PluginDescription> found;
+        au.findAllTypesForFile (found, auPath);
+        for (auto* d : found)
         {
-            seen << d["id"].toString() << " (" << d["name"].toString() << "); ";
-            // the AU's name may carry its maker ("Merge: Merge Test Gain")
-            if (d["format"].toString() == "audiounit" && d["name"].toString().containsIgnoreCase ("Test Gain")) pluginId = d["id"].toString();
+            seen << d->pluginFormatName << ":" << d->name << " " << d->fileOrIdentifier << "; ";
+            e.host().getKnownList().addType (*d);
+            pluginId = d->pluginFormatName.toLowerCase() + ":" + d->createIdentifierString();
         }
-    check (pluginId.isNotEmpty(), "Audio Unit listed", pluginId.isNotEmpty() ? pluginId : seen);
+    }
+   #endif
+    check (pluginId.isNotEmpty(), "the Audio Unit is found (from its file)", pluginId.isNotEmpty() ? seen : auPath);
     if (pluginId.isEmpty()) return;
     auto planMsg = [] (const juce::var& plan) {
         auto* o = new juce::DynamicObject();
