@@ -13,6 +13,8 @@ import { Toggle } from './controls';
 import { bootEngine } from './useEngine';
 import { sendNative, useNative } from '../native/bridge';
 
+/** Shortest loop: a drag across the ruler shorter than this is a click (jump there). */
+export const MIN_LOOP_SECONDS = 0.5;
 const HEAD = 200; // track name column (px)
 const RULER = 26;
 
@@ -225,7 +227,7 @@ export function TimelineView() {
   });
 
   // ruler: click jumps there, drag across sets the loop
-  const rulerDrag = useRef<{ x: number; t: number; moved: boolean } | null>(null);
+  const rulerDrag = useRef<{ x: number; t: number; moved: boolean; looped: boolean } | null>(null);
   const timeAt = (clientX: number) => {
     const r = scrollRef.current!.getBoundingClientRect();
     return Math.max(0, (clientX - r.left - HEAD + view.left) / pps);
@@ -329,7 +331,7 @@ export function TimelineView() {
               style={{ width: length * pps }}
               onPointerDown={(e) => {
                 (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                rulerDrag.current = { x: e.clientX, t: timeAt(e.clientX), moved: false };
+                rulerDrag.current = { x: e.clientX, t: timeAt(e.clientX), moved: false, looped: false };
               }}
               onPointerMove={(e) => {
                 const d = rulerDrag.current;
@@ -337,12 +339,15 @@ export function TimelineView() {
                 if (Math.abs(e.clientX - d.x) > 4) d.moved = true;
                 if (!d.moved) return;
                 const t = timeAt(e.clientX);
-                s.update((st) => ({ transport: { ...st.transport, loop: { on: true, start: Math.min(d.t, t), end: Math.max(d.t, t) } } }));
+                // a slip of the mouse while clicking must not make a loop of a few frames
+                if (!d.looped && Math.abs(t - d.t) < MIN_LOOP_SECONDS) return;
+                d.looped = true;
+                s.update((st) => ({ transport: { ...st.transport, loop: { on: true, start: Math.min(d.t, t), end: Math.max(d.t, t, Math.min(d.t, t) + MIN_LOOP_SECONDS) } } }));
               }}
               onPointerUp={(e) => {
                 const d = rulerDrag.current;
                 rulerDrag.current = null;
-                if (d && !d.moved) seek(timeAt(e.clientX));
+                if (d && !d.looped) seek(timeAt(e.clientX));
               }}
             >
               {loop && <div className={'tl-loop-bar' + (loop.on ? ' on' : '')} style={{ left: loop.start * pps, width: (loop.end - loop.start) * pps }} />}

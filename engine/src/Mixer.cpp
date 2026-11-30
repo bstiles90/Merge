@@ -412,9 +412,11 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
         if (rolling && rec == nullptr && loopOn.load (std::memory_order_relaxed))
         {
             const auto ls = loopStart.load (std::memory_order_relaxed), le = loopEnd.load (std::memory_order_relaxed);
+            // only playback that reaches the loop end from inside the loop jumps back: a jump (or a
+            // loop drawn) past the end plays on from there instead of being pulled back to the start
             if (le > ls)
             {
-                if (pos >= le) { pos = ls; transportPos.store (pos, std::memory_order_relaxed); }
+                if (pos == le) { pos = ls; transportPos.store (pos, std::memory_order_relaxed); }
                 if (pos < le && pos + n > le) n = (int) (le - pos);
             }
         }

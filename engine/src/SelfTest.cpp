@@ -421,6 +421,13 @@ void testVirtualSoundcheck()
         for (int b = 0; b < 3; ++b) m.process (nullptr, 0, out.getArrayOfWritePointers(), 4, 1000);
     }
     check (m.transportPosition() == 1000, "loop playback jumps back on the exact loop-end sample", juce::String (m.transportPosition()));
+    // a jump past the loop end plays on from there (a tiny loop at the start must not trap the playhead)
+    m.setTransport (true, 5000);
+    {
+        juce::AudioBuffer<float> out (4, 1000);
+        m.process (nullptr, 0, out.getArrayOfWritePointers(), 4, 1000);
+    }
+    check (m.transportPosition() == 6000, "with loop on, a jump past the loop end plays on from there", juce::String (m.transportPosition()));
     m.setLoop (false, 0, 0);
 
     play (writeTestWav (dir.getChildFile ("dc24.wav"), 24000, 1.0, 0.5f), 1, 0.25);

@@ -233,7 +233,8 @@ function sendTransport(st: ConsoleState, seek: number | null) {
     program: t.recordProgram,
     seek,
     show: st.showName,
-    loop: t.loop ? { on: t.loop.on, start: t.loop.start, end: t.loop.end } : { on: false, start: 0, end: 0 },
+    // a loop of a few frames (left in older shows by a slip on the ruler) is ignored: it would trap playback
+    loop: t.loop && t.loop.end - t.loop.start >= 0.25 ? { on: t.loop.on, start: t.loop.start, end: t.loop.end } : { on: false, start: 0, end: 0 },
     armed: st.channels.filter((c) => c.recArm).map((c) => ({ id: c.id, name: c.name, stereo: !!c.stereo })),
   });
 }
