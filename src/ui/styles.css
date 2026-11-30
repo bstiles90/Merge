@@ -877,13 +877,17 @@ input, textarea, select { box-shadow: var(--shadow-pressed); }
 .menu-item:hover:not(:disabled) { background: var(--surface-control); border-color: transparent; }
 .menu-item.danger { background: var(--mute-soft); color: #ffb4b4; }
 /* engine: a small status dot + sample rate */
-.engine-on.native { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text-secondary); background: transparent; border: 1px solid var(--border-subtle); border-radius: 999px; }
+.engine-on.native, .perf-chip { display: inline-flex; align-items: center; gap: var(--s-3); height: 24px; padding: 0 var(--s-4); font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text-secondary); background: transparent; border: 1px solid var(--border-subtle); border-radius: 999px; }
 .eng-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px rgba(63, 154, 86, 0.7); }
 .engine-on.native.offline .eng-dot { background: var(--warn); box-shadow: none; }
 /* engine quick menu */
-.engine-wrap { position: relative; }
-.engine-on.native { cursor: pointer; box-shadow: none; }
-.engine-on.native:hover:not(:disabled), .engine-on.native.open { background: var(--surface-control); color: var(--text-primary); border-color: var(--border); }
+.engine-wrap { position: relative; display: inline-flex; align-items: center; gap: var(--s-2); }
+.engine-on.native, .perf-chip { cursor: pointer; box-shadow: none; }
+.engine-on.native:hover:not(:disabled), .engine-on.native.open,
+.perf-chip[data-level='ok']:hover:not(:disabled), .perf-chip[data-level='ok'].open { background: var(--surface-control); color: var(--text-primary); border-color: var(--border); }
+.perf-chip { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.perf-chip[data-level='warn'] { color: var(--warn); border-color: var(--warn); }
+.perf-chip[data-level='bad'] { color: var(--text-primary); background: var(--mute-soft); border-color: var(--danger); }
 .engine-menu { width: 280px; }
 .menu-label { padding: 6px 8px 3px; font-size: var(--fs-2xs); font-weight: var(--fw-bold); letter-spacing: 0.14em; color: var(--text-tertiary); }
 .rate-row { display: flex; gap: 4px; padding: 0 6px; }

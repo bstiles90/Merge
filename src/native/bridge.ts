@@ -62,6 +62,17 @@ export interface NativeDevice {
   types: { name: string; inputs: string[]; outputs: string[] }[];
 }
 
+/** Performance over the last second. Load and peak are fractions of the audio block budget. */
+export interface NativePerf {
+  load: number;
+  peak: number;
+  late: number;
+  disk: number;
+  xruns: number;
+  playing: boolean;
+  threads?: number;
+}
+
 interface NativeState {
   status: 'off' | 'connecting' | 'connected' | 'error';
   url: string;
@@ -74,8 +85,7 @@ interface NativeState {
   scanning: boolean;
   blacklisted: string[];
   pdc: number;
-  /** audio performance over the last second (engine): load = time used / time available per block */
-  perf?: { load: number; peak: number; late: number; disk: number; xruns: number; playing: boolean; threads?: number };
+  perf?: NativePerf;
   inserts: Record<string, NativeInsert>;
   /** show file on disk (embedded app) */
   showPath?: string;
@@ -667,6 +677,7 @@ export function connectNative(url = useNative.getState().url): Promise<void> {
       resolve();
     };
     sock.onmessage = (e) => {
+      if (ws !== sock) return;
       try {
         const m = JSON.parse(e.data);
         if (EMBEDDED && m?.type && !seenTypes.has(m.type)) {
@@ -698,7 +709,7 @@ export function connectNative(url = useNative.getState().url): Promise<void> {
       meters = new Map();
       attachNative(null);
       setNativePlugins([]);
-      useNative.setState((st) => ({ status: st.status === 'error' ? 'error' : 'off', inserts: {} }));
+      useNative.setState((st) => ({ status: st.status === 'error' ? 'error' : 'off', inserts: {}, perf: undefined }));
     };
   });
 }
@@ -710,5 +721,5 @@ export function disconnectNative() {
   unsubscribe = null;
   sock?.close();
   meters = new Map();
-  if (useNative.getState().status !== 'off') useNative.setState({ status: 'off', inserts: {} });
+  if (useNative.getState().status !== 'off') useNative.setState({ status: 'off', inserts: {}, perf: undefined });
 }
