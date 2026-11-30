@@ -137,7 +137,9 @@ void HostedInsert::process (float* const* chans, int numChans, int n) noexcept
     midi.clear();
     {
         const crash::Scope blame (&renderTag); // a crash in here names this plugin
+        const auto t0 = juce::Time::getHighResolutionTicks();
         instance->processBlock (view, midi);
+        cpuTicks.fetch_add (juce::Time::getHighResolutionTicks() - t0, std::memory_order_relaxed);
     }
 
     if (numChans == 1 && pluginChannels > 1)
@@ -763,6 +765,28 @@ int PluginHost::numLoading() const
     int n = 0;
     for (auto& [id, s] : slots) n += s.loading ? 1 : 0;
     return n;
+}
+
+juce::var PluginHost::heaviest (int count, double seconds)
+{
+    std::vector<std::tuple<double, juce::String, juce::String>> all;
+    for (auto& [id, s] : slots)
+        if (s.insert)
+        {
+            const double t = juce::Time::highResolutionTicksToSeconds (s.insert->cpuTicks.exchange (0));
+            if (t > 0) all.emplace_back (t / juce::jmax (0.001, seconds), s.insert->plugin().getName(), s.strip);
+        }
+    std::sort (all.begin(), all.end(), [] (auto& a, auto& b) { return std::get<0> (a) > std::get<0> (b); });
+    juce::Array<juce::var> out;
+    for (int i = 0; i < juce::jmin (count, (int) all.size()); ++i)
+    {
+        juce::Array<juce::var> row;
+        row.add (std::get<1> (all[(size_t) i]));
+        row.add (std::get<2> (all[(size_t) i]));
+        row.add (std::round (std::get<0> (all[(size_t) i]) * 1000.0) / 1000.0);
+        out.add (juce::var (row));
+    }
+    return juce::var (out);
 }
 
 std::shared_ptr<HostedInsert> PluginHost::find (const juce::String& slotId) const

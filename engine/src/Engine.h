@@ -109,6 +109,7 @@ private:
     double perfSampleRate = 48000;
     int perfTick = 0, perfLastXruns = -1;
     bool noBlocksLogged = false;
+    int topLogTick = 0;
     void reportPerformance();
     static bool multicoreSetting();
     void setMulticore (bool on);

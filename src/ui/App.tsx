@@ -75,6 +75,13 @@ function usePerfChip(perf: NativePerf | undefined) {
   return chipState(perf, performance.now(), lastBad?.atMs, lastBad?.reason);
 }
 
+/** "ch3" / "bus2" / "main" → the strip's name in the show. */
+function stripName(id: string) {
+  const st = useConsole.getState();
+  if (id === 'main') return 'Main LR';
+  return st.channels.find((c) => c.id === id)?.name || st.buses.find((b) => b.id === id)?.name || id;
+}
+
 /** Engine status and DSP chip with a quick audio menu. */
 function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
   const native = useNative(useShallow((st) => ({ status: st.status, url: st.url, device: st.device, perf: st.perf })));
@@ -180,6 +187,17 @@ function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
               <div className={native.perf.late || native.perf.disk || native.perf.xruns ? '' : 'hint'}>
                 Dropouts: {native.perf.late} late · {native.perf.disk} disk · {native.perf.xruns} device
               </div>
+              {!!native.perf.top?.length && (
+                <>
+                  <div className="menu-label" style={{ marginTop: 6 }}>Heaviest plugins (one core = 100%)</div>
+                  {native.perf.top.map(([name, strip, share], i) => (
+                    <div key={i} style={{ display: 'flex', gap: 8, justifyContent: 'space-between' }}>
+                      <span>{name} <span className="hint">· {stripName(strip)}</span></span>
+                      <span>{Math.round(share * 100)}%</span>
+                    </div>
+                  ))}
+                </>
+              )}
             </div>
           )}
           <button className="menu-item" onClick={() => { setOpen(false); onAudioSettings(); }}>Audio settings…</button>

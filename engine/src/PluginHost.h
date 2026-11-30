@@ -33,6 +33,8 @@ public:
     int getPluginChannels() const noexcept { return pluginChannels; }
 
     std::atomic<bool> bypass { false };
+    /** time spent in the plugin's processBlock (high-resolution ticks), taken by PluginHost::heaviest */
+    std::atomic<juce::int64> cpuTicks { 0 };
     std::atomic<bool> paramsDirty { false };
     std::atomic<bool> stateDirty { false };
     std::unique_ptr<std::atomic<bool>[]> paramDirty;
@@ -91,6 +93,9 @@ public:
     /** Create/remove instances so they match the plan; returns true if anything changed. */
     bool syncInserts (const std::vector<InsertSpec>& specs);
     std::shared_ptr<HostedInsert> find (const juce::String& slotId) const;
+    /** The plugins that took the most processing time since the last call, heaviest first:
+        [[name, strip, share of one core], ...] for the top `count` (and resets every plugin's count). */
+    juce::var heaviest (int count, double seconds);
     bool setParam (const juce::String& slotId, const juce::String& paramId, float normalised);
     bool setState (const juce::String& slotId, const juce::String& base64);
     juce::String getState (const juce::String& slotId) const;

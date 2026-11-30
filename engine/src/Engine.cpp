@@ -340,6 +340,17 @@ void Engine::reportPerformance()
         std::cout << "[audio] " << (dev ? dev->getName() : juce::String ("device")) << " is delivering audio again" << std::endl;
         noBlocksLogged = false;
     }
+    // which plugins cost the most (share of one core over the last second): what to bypass or move
+    const auto top = plugins.heaviest (8, 1.0);
+    perf.getDynamicObject()->setProperty ("top", top);
+    if ((playing || avg > 1.0) && top.size() > 0 && ++topLogTick >= 5)
+    {
+        topLogTick = 0;
+        juce::String line = "[cpu] heaviest plugins (one core = 100%):";
+        for (auto& r : *top.getArray())
+            line << " " << r[0].toString() << " on " << r[1].toString() << " " << juce::roundToInt ((double) r[2] * 100) << "%;";
+        std::cout << line << std::endl;
+    }
     if (stuckMs > 1000)
     {
         perf.getDynamicObject()->setProperty ("stuckMs", juce::roundToInt (stuckMs));
