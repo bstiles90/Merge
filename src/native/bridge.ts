@@ -10,6 +10,7 @@ import { parseShow, serializeShow, stateOnly, useConsole } from '../core/store';
 import { withoutHistory } from '../core/history';
 import { clipFiles, describeMissing, missingPlugins, relinkClips } from '../core/portable';
 import { getPlugin } from '../core/plugins';
+import { oscCalls } from '../control/osc';
 import { importLogic } from '../core/logicImport';
 import { crashNotice, setSlotOffline, type CrashedPlugin } from '../core/pluginOff';
 import { loadPresets, setPresetStorage } from '../core/stripPresets';
@@ -129,6 +130,8 @@ interface NativeState {
   missingMedia?: string[];
   /** plugins in the open show that this computer doesn't have, e.g. "Pro-Q 3 (Kick, Snare)" */
   missingPlugins?: string;
+  /** OSC control (Setup → Surfaces): listening state from the engine */
+  osc?: { enabled: boolean; port: number; listening: boolean; error?: string; last?: string };
   /** timed show backups on disk, newest first (asked for by the restore menu) */
   backups?: { file: string; time: number; size: number }[];
   /** a plugin stalled a mixer worker: offer to switch it off */
@@ -543,6 +546,25 @@ function onMessage(m: any) {
     case 'surfaces':
       receiveSurfaceSettings(m.text ?? null);
       break;
+    case 'osc.status':
+      useNative.setState({ osc: { enabled: !!m.enabled, port: m.port, listening: !!m.listening, error: m.error || undefined, last: useNative.getState().osc?.last } });
+      break;
+    case 'osc': {
+      const args: unknown[] = Array.isArray(m.args) ? m.args : [];
+      const st = useConsole.getState();
+      const r = oscCalls(stateOnly(st), String(m.address), args);
+      if (r.calls.length) st.dispatch(r.calls);
+      if (r.key) {
+        if (r.key.down === 'tap') {
+          st.pressKey(r.key.id);
+          useConsole.getState().releaseKey(r.key.id);
+        } else if (r.key.down) st.pressKey(r.key.id);
+        else st.releaseKey(r.key.id);
+      }
+      const osc = useNative.getState().osc;
+      if (osc) useNative.setState({ osc: { ...osc, last: `${m.address} ${args.join(' ')}`.trim() } });
+      break;
+    }
     case 'midi.devices':
       nativeDevices(m);
       break;
@@ -636,6 +658,9 @@ function onMessage(m: any) {
       });
       break;
     }
+    case 'diag.saved':
+      useNative.setState({ notice: m.ok ? `Diagnostics saved: ${String(m.path).split(/[\\/]/).pop()} (send this file to whoever is helping)` : 'Could not save the diagnostics' });
+      break;
     case 'show.backups':
       useNative.setState({ backups: Array.isArray(m.list) ? m.list : [] });
       break;
@@ -725,6 +750,7 @@ export function connectNative(url = useNative.getState().url): Promise<void> {
         // control surfaces belong to this computer: their setup lives with the engine too
         setSurfaceSaver((text) => sendNative({ type: 'show.surfaces.save', text }));
         sendNative({ type: 'show.surfaces.load' });
+        sendNative({ type: 'osc.get' });
       }
       attachNative(sendNative); // MIDI for surfaces goes through the engine
       lastPlanJson = '';
@@ -821,4 +847,11 @@ function reportMissingPlugins() {
 export function relinkMedia() {
   const files = useNative.getState().missingMedia;
   if (files?.length) sendNative({ type: 'media.relink', files });
+}
+
+/** Save a support bundle (the engine asks where): logs, system, plugins, the show, and the console's view. */
+export function saveDiagnostics() {
+  const n = useNative.getState();
+  const text = JSON.stringify({ version: __MERGE_VERSION__, perf: n.perf, device: n.device, notice: n.notice, inserts: Object.fromEntries(Object.entries(n.inserts).filter(([, v]) => v.error).map(([k, v]) => [k, v.error])) }, null, 1);
+  sendNative({ type: 'diag.save', text });
 }

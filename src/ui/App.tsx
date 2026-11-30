@@ -16,7 +16,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { InsertSlot } from '../core/types';
 import { setSlotOffline } from '../core/pluginOff';
 import { canRedo, canUndo, installHistory, onHistoryChange, redo, undo } from '../core/history';
-import { relinkMedia, sendNative, startEmbedded, useNative, type NativePerf } from '../native/bridge';
+import { relinkMedia, saveDiagnostics, sendNative, startEmbedded, useNative, type NativePerf } from '../native/bridge';
 import { EMBEDDED } from '../native/embedded';
 import { MultitrackImport } from './MultitrackImport';
 import { IntelligenceView } from './IntelligenceView';
@@ -506,6 +506,7 @@ export function App() {
                 Lock console
               </button>
               <div className="ws-menu-title">File</div>
+              {EMBEDDED && <button className="menu-item" title="One zip with the logs, crash notes, computer and audio setup, plugin list and this show (no audio), to send when something goes wrong" onClick={() => { setShowOpen(false); saveDiagnostics(); }}>Save diagnostics…</button>}
               <button
                 className={'menu-item' + (confirmNew ? ' danger' : '')}
                 title="Start from the default show (unsaved changes are lost)"

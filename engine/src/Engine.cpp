@@ -185,6 +185,10 @@ Engine::Engine()
     plugins.send = [this] (const juce::var& m) { send (m); };
     midi.send = [this] (const juce::var& m) { send (m); };
     midi.net = &netMidi;
+    osc.onMessage = [this] (const juce::String& address, const juce::Array<juce::var>& args) {
+        send (obj ({ { "type", "osc" }, { "address", address }, { "args", args } }));
+    };
+    applyOsc();
     netMidi.send = [this] (const juce::var& m) {
         send (m);
         send (midi.describe()); // its port comes and goes with the session
@@ -268,6 +272,44 @@ void Engine::startVirtual()
     plugins.setAudioConfig (virtualDevice->sampleRate, virtualDevice->block);
     if (! lastPlan.isVoid()) applyPlan (lastPlan);
     virtualDevice->startThread (juce::Thread::Priority::high);
+}
+
+juce::var Engine::applyOsc()
+{
+    const bool on = engineSettings().getBoolValue ("oscEnabled", false);
+    const int port = engineSettings().getIntValue ("oscPort", 8000);
+    juce::String error;
+    if (! on) osc.listen (0);
+    else if (osc.port() != port)
+    {
+        if (osc.listen (port)) std::cout << "[osc] listening on UDP port " << port << std::endl;
+        else error = "UDP port " + juce::String (port) + " is in use by another app";
+    }
+    if (error.isNotEmpty()) std::cout << "[osc] " << error << std::endl;
+    return obj ({ { "type", "osc.status" }, { "enabled", on }, { "port", port }, { "listening", osc.port() > 0 }, { "error", error } });
+}
+
+juce::String Engine::systemReport()
+{
+    using SS = juce::SystemStats;
+    juce::String r;
+    r << MERGE_APP_NAME " " << MERGE_ENGINE_VERSION << "\n"
+      << "Report time: " << juce::Time::getCurrentTime().toString (true, true) << "\n"
+      << "OS: " << SS::getOperatingSystemName() << (SS::isOperatingSystem64Bit() ? " 64-bit" : "") << "\n"
+      << "Computer: " << SS::getDeviceDescription() << " / " << SS::getCpuModel() << "\n"
+      << "CPU cores: " << SS::getNumPhysicalCpus() << " physical, " << SS::getNumCpus() << " logical; mixer threads " << channelThreads (multicoreSetting()) << "\n"
+      << "Memory: " << SS::getMemorySizeInMegabytes() << " MB\n";
+    if (auto* d = devices.getCurrentAudioDevice())
+    {
+        r << "Audio device: " << d->getTypeName() << " / " << d->getName() << "\n"
+          << "Sample rate: " << d->getCurrentSampleRate() << " Hz, buffer " << d->getCurrentBufferSizeSamples() << " samples\n"
+          << "Latency: in " << d->getInputLatencyInSamples() << ", out " << d->getOutputLatencyInSamples() << " samples\n"
+          << "Channels: " << d->getActiveInputChannels().countNumberOfSetBits() << " in, " << d->getActiveOutputChannels().countNumberOfSetBits() << " out\n";
+    }
+    else
+        r << "Audio device: none open\n";
+    r << "Delay compensation: " << mix.getPdcCap() << " samples cap\n";
+    return r;
 }
 
 juce::String Engine::statusText() const
@@ -587,7 +629,15 @@ void Engine::handleMessage (int clientId, const juce::String& text)
     else if (type == "device.set") setDevice (msg);
     else if (type == "loudness.reset") mix.loudness.reset();
     else if (type == "engine.multicore") setMulticore ((bool) msg["on"]);
-    else if (type.startsWith ("show.") || type == "logic.open" || type == "media.import" || type == "media.check" || type == "media.relink" || type == "intel.save") handleShowMessage (clientId, type, msg); // file dialogs
+    else if (type == "osc.config")
+    {
+        engineSettings().setValue ("oscEnabled", (bool) msg["enabled"]);
+        if (const int p = (int) msg["port"]; p > 0 && p < 65536) engineSettings().setValue ("oscPort", p);
+        engineSettings().saveIfNeeded();
+        send (applyOsc(), clientId);
+    }
+    else if (type == "osc.get") send (applyOsc(), clientId);
+    else if (type.startsWith ("show.") || type == "logic.open" || type == "media.import" || type == "media.check" || type == "media.relink" || type == "diag.save" || type == "intel.save") handleShowMessage (clientId, type, msg); // file dialogs
     else if (type == "transport") handleTransport (clientId, msg);
     else if (type == "media.peaks")
     {
@@ -706,6 +756,35 @@ juce::File Engine::showFolder() const
     auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Merge Shows");
     dir.createDirectory();
     return dir;
+}
+
+bool Engine::writeDiagnostics (const juce::File& zip, const juce::File& appData, const juce::StringPairArray& extra)
+{
+    juce::ZipFile::Builder b;
+    // text added from memory: kept alive until the zip is written
+    std::vector<std::unique_ptr<juce::MemoryBlock>> keep;
+    auto addText = [&] (const juce::String& name, const juce::String& text) {
+        auto& mb = keep.emplace_back (std::make_unique<juce::MemoryBlock> (text.toRawUTF8(), text.getNumBytesAsUTF8()));
+        b.addEntry (new juce::MemoryInputStream (*mb, false), 9, name, juce::Time::getCurrentTime());
+    };
+    for (const auto& key : extra.getAllKeys()) addText (key, extra[key]);
+    for (const auto* name : { "merge.log", "merge.previous.log", "crash-plugin.txt", "current-show.merge.json", "surfaces.json", "osc.json" })
+        if (const auto f = appData.getChildFile (name); f.existsAsFile() && f.getSize() < 50 * 1024 * 1024)
+            b.addFile (f, 9, name);
+   #if JUCE_MAC
+    // macOS crash reports for Merge from the last week (newest 5)
+    auto reports = juce::File ("~/Library/Logs/DiagnosticReports").findChildFiles (juce::File::findFiles, false, "Merge*");
+    std::sort (reports.begin(), reports.end(), [] (const juce::File& x, const juce::File& y) { return x.getLastModificationTime() > y.getLastModificationTime(); });
+    const auto weekAgo = juce::Time::getCurrentTime() - juce::RelativeTime::days (7);
+    for (int i = 0, added = 0; i < reports.size() && added < 5; ++i)
+        if (reports[i].getLastModificationTime() > weekAgo) { b.addFile (reports[i], 9, "crash-reports/" + reports[i].getFileName()); ++added; }
+   #endif
+    zip.deleteFile();
+    juce::FileOutputStream out (zip);
+    if (! out.openedOk()) return false;
+    const bool ok = b.writeToStream (out, nullptr);
+    out.flush();
+    return ok && ! out.getStatus().failed();
 }
 
 juce::var Engine::findMedia (const juce::StringArray& files, const juce::Array<juce::File>& dirs, int depth)
@@ -894,6 +973,28 @@ void Engine::handleShowMessage (int clientId, const juce::String& type, const ju
                                   }
                                   send (obj ({ { "type", "logic.opened" }, { "name", pkg.getFileNameWithoutExtension() },
                                                { "data", juce::Base64::toBase64 (mb.getData(), mb.getSize()) } }), clientId);
+                              });
+    }
+    else if (type == "diag.save")
+    {
+        // everything needed to look into a problem, in one zip the engineer can send
+        juce::StringPairArray extra;
+        extra.set ("system.txt", systemReport());
+        juce::String list;
+        for (const auto& d : plugins.getKnownList().getTypes())
+            list << d.pluginFormatName << "\t" << d.manufacturerName << "\t" << d.name << "\t" << d.version << (d.isInstrument ? "\tinstrument" : "") << "\n";
+        extra.set ("plugins.txt", list);
+        extra.set ("console.txt", msg["text"].toString()); // the console's own notes (perf, notices)
+        const auto name = "Merge diagnostics " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M") + ".zip";
+        chooser = std::make_unique<juce::FileChooser> ("Save diagnostics", juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile (name), "*.zip");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this, extra, appData, clientId] (const juce::FileChooser& fc) {
+                                  auto f = fc.getResult();
+                                  if (f == juce::File()) return;
+                                  if (! f.hasFileExtension ("zip")) f = f.withFileExtension ("zip");
+                                  const bool ok = writeDiagnostics (f, appData, extra);
+                                  std::cout << "[diag] " << (ok ? "saved " : "could not save ") << f.getFullPathName() << std::endl;
+                                  send (obj ({ { "type", "diag.saved" }, { "ok", ok }, { "path", f.getFullPathName() } }), clientId);
                               });
     }
     else if (type == "media.check" || type == "media.relink")

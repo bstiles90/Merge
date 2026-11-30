@@ -96,12 +96,12 @@ public:
         {
             open = true;
             const int cid = id;
-            juce::MessageManager::callAsync ([srv = &server, cid] { if (srv->onConnect) srv->onConnect (cid); });
+            juce::MessageManager::callAsync ([srv = &server, cid, ok = std::weak_ptr<bool> (server.alive)] { if (! ok.expired() && srv->onConnect) srv->onConnect (cid); });
             readLoop();
         }
         open = false;
         const int cid = id;
-        juce::MessageManager::callAsync ([srv = &server, cid] { if (srv->onDisconnect) srv->onDisconnect (cid); });
+        juce::MessageManager::callAsync ([srv = &server, cid, ok = std::weak_ptr<bool> (server.alive)] { if (! ok.expired() && srv->onDisconnect) srv->onDisconnect (cid); });
         server.removeClient (this);
     }
 
@@ -224,7 +224,7 @@ private:
                     auto text = juce::String::fromUTF8 ((const char*) message.getData(), (int) message.getSize());
                     message.reset();
                     const int cid = id;
-                    juce::MessageManager::callAsync ([srv = &server, cid, text] { if (srv->onMessage) srv->onMessage (cid, text); });
+                    juce::MessageManager::callAsync ([srv = &server, cid, text, ok = std::weak_ptr<bool> (server.alive)] { if (! ok.expired() && srv->onMessage) srv->onMessage (cid, text); });
                 }
             }
         }
@@ -269,7 +269,11 @@ private:
 };
 
 WebSocketServer::WebSocketServer() = default;
-WebSocketServer::~WebSocketServer() { stop(); }
+WebSocketServer::~WebSocketServer()
+{
+    stop();
+    alive.reset(); // queued callbacks now do nothing
+}
 
 bool WebSocketServer::start (int p)
 {

@@ -71,6 +71,7 @@ set_target_properties(MergeEngine PROPERTIES
 target_sources(MergeEngine PRIVATE
   src/Main.cpp
   src/Engine.cpp
+  src/Osc.cpp
   src/Mixer.cpp
   src/CrashGuard.cpp
   src/MidiPorts.cpp
@@ -115,6 +116,7 @@ target_link_libraries(MergeEngine
     juce::juce_dsp
     juce::juce_gui_basics
     juce::juce_gui_extra
+    juce::juce_osc
   PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)

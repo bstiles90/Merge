@@ -7,6 +7,7 @@
 #include "PluginHost.h"
 #include "MidiPorts.h"
 #include "WebSocketServer.h"
+#include "Osc.h"
 
 namespace merge
 {
@@ -92,6 +93,11 @@ public:
     static bool writeAtomically (const juce::File& f, const juce::String& text);
     /** Look for missing audio files by name under `dirs` (down to `depth` folders).
         Returns { moved: { oldPath: newPath }, missing: [oldPath...] }. */
+    /** A support bundle: logs, crash notes, system and audio setup, plugin list and the open show
+        (no audio) zipped into `zip`. `extra` holds named text files to add (e.g. system.txt). */
+    /** Version, computer, audio device and engine settings, as text for a support bundle. */
+    juce::String systemReport();
+    static bool writeDiagnostics (const juce::File& zip, const juce::File& appData, const juce::StringPairArray& extra);
     static juce::var findMedia (const juce::StringArray& files, const juce::Array<juce::File>& dirs, int depth);
     /** Keep a backup of `text` in `dir` (named after the show and the time) and delete backups older
         than `keepDays`. Returns the backup file. */
@@ -137,6 +143,9 @@ private:
     std::unique_ptr<juce::Thread> watchdog;
     friend class HangWatchdog;
     juce::ThreadPool jobs { 2 };                       // waveform overviews
+    OscControl osc;                                    // OSC control (Companion, TouchOSC), off by default
+    /** Apply the saved OSC setting; returns the status for the console. */
+    juce::var applyOsc();
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 };
 

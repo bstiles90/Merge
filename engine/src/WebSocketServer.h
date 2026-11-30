@@ -55,6 +55,8 @@ private:
     mutable std::mutex clientsLock;
     std::vector<std::unique_ptr<Client>> clients;
     std::vector<std::unique_ptr<Client>> finished;
+    /** callbacks queued for the message thread check this first: the server may be gone by then */
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
     int nextId = 1;
 };
 

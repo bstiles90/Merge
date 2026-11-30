@@ -11,6 +11,7 @@ import { useConsole } from '../core/store';
 import type { Bus, BusRole } from '../core/types';
 import { MidiPanel, TalkbackPanel, DevicesPanel } from './PatchView';
 import { SurfacesPanel } from './SurfacesPanel';
+import { OscPanel } from './OscPanel';
 import { NativePanel } from './NativePanel';
 import { useNative } from '../native/bridge';
 import { RoutingGrid } from './RoutingGrid';
@@ -179,6 +180,7 @@ export function IOView() {
           </div>
           <div className="col">
             <MidiPanel />
+            <OscPanel />
           </div>
         </div>
       )}

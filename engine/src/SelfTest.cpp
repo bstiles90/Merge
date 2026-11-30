@@ -1213,7 +1213,40 @@ void testShowFiles()
     check (r["moved"]["/Volumes/Old Drive/Show/Audio/Kick.wav"].toString() == moved.getChildFile ("Audio/Kick.wav").getFullPathName()
                && r["missing"].size() == 1 && r["missing"][0].toString().endsWith ("Snare.wav"),
            "missing audio is found by name next to the show, and what isn't is listed", juce::JSON::toString (r, true));
+
+    // diagnostics bundle: the logs and the extra notes in one zip
+    const auto app = dir.getChildFile ("AppData");
+    app.createDirectory();
+    app.getChildFile ("merge.log").replaceWithText ("[engine] hello");
+    juce::StringPairArray extra;
+    extra.set ("system.txt", "Merge test");
+    const auto zipFile = dir.getChildFile ("diag.zip");
+    const bool wrote = Engine::writeDiagnostics (zipFile, app, extra);
+    juce::ZipFile zip (zipFile);
+    juce::StringArray names;
+    for (int i = 0; i < zip.getNumEntries(); ++i) names.add (zip.getEntry (i)->filename);
+    check (wrote && names.contains ("merge.log") && names.contains ("system.txt"), "a diagnostics bundle holds the log and the system notes", names.joinIntoString (", "));
     dir.deleteRecursively();
+}
+
+/** OSC: a message from Companion / TouchOSC reaches the console with its arguments. */
+void testOsc()
+{
+    std::cout << "OSC control" << std::endl;
+    OscControl osc;
+    juce::String got;
+    osc.onMessage = [&] (const juce::String& address, const juce::Array<juce::var>& args) {
+        got = address;
+        for (auto& a : args) got << " " << a.toString();
+    };
+    int port = 0;
+    for (int p = 48123; p < 48140 && port == 0; ++p)
+        if (osc.listen (p)) port = p;
+    juce::OSCSender sender;
+    const bool sent = port > 0 && sender.connect ("127.0.0.1", port) && sender.send ("/merge/ch/3/fader", -6.5f, juce::String ("x"));
+    for (int i = 0; i < 40 && got.isEmpty(); ++i) pump (25);
+    check (sent && got == "/merge/ch/3/fader -6.5 x", "an OSC message reaches the console with its arguments", got);
+    osc.listen (0);
 }
 
 /** A hang leaves a trace: the watchdog logs a message thread that stops responding. */
@@ -1307,6 +1340,7 @@ int runSelfTest (const juce::StringArray& args)
     testHangWatchdog();
     testCriticalPath();
     testShowFiles();
+    testOsc();
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURE(S)") << std::endl;
     return failures;
 }
