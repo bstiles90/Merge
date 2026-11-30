@@ -845,7 +845,9 @@ void testPluginHosting (const juce::String& pluginPath)
     check (p[0] > 0.05f, "channel still passes audio with a missing plugin");
     // several cores: 16 channels with a heavy plugin each render faster on several threads
     {
-        setEnv ("MERGE_TEST_PLUGIN_BURN_US", "400");
+        // 2 ms per strip (32 ms of work per block, like a big show at a 2048-sample buffer): a shared CI
+        // Mac can take several ms to wake a worker, which a lighter block can't show past
+        setEnv ("MERGE_TEST_PLUGIN_BURN_US", "2000");
         juce::String chans;
         for (int i = 0; i < 32; ++i)
             chans << (i ? "," : "") << "{\"src\":{\"kind\":\"" << (i < 16 ? "tone" : "none") << "\",\"freq\":440},\"gain\":1,\"inserts\":"
@@ -867,8 +869,8 @@ void testPluginHosting (const juce::String& pluginPath)
             e.mixer().takeStripsPerThread();
             e.mixer().takeWorstWakeMs();
             const auto t0 = juce::Time::getHighResolutionTicks();
-            for (int b = 0; b < 40; ++b) e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
-            const double ms = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1000.0 / 40.0;
+            for (int b = 0; b < 15; ++b) e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
+            const double ms = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1000.0 / 15.0;
             if (threads > 1)
             {
                 juce::StringArray per;
