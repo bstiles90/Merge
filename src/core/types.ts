@@ -241,6 +241,10 @@ export interface Scene {
   snapshot: MixSnapshot;
   /** fade time on recall (ms): faders, sends, pan and gain glide; 0 / missing = instant */
   fadeMs?: number;
+  /** cue number shown in the cue list, e.g. "12" or "12.5" (missing = its position) */
+  cue?: string;
+  /** what happens at this cue (shown on standby, e.g. "Pastor walks up, lav on") */
+  notes?: string;
 }
 
 export interface Clip {
