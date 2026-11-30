@@ -230,6 +230,12 @@ private:
     void runRound (int first, int count, bool parallel) noexcept;
     uint32_t nextGeneration() noexcept;
     std::array<bool, kNumBuses> busReady {};
+    std::array<uint32_t, kNumStrips> stripRoundGen {};
+    // sidechain: each key source's signal after its rack, this block; bus processing levels
+    juce::AudioBuffer<float> keyBuf;
+    std::array<int, kNumBuses> busLevel {};
+    bool keyFor (const InsertRef& r, int dst, const float* (&ptr)[2], float& gain) const noexcept;
+    static bool keyedAfter (const MixPlan* plan, int src, int dst) noexcept;
     /** Phase 1 of a block, one channel: source / playback, gain, delay, plugin rack, delay
         compensation, send taps. Touches only that channel's state: safe on any thread. */
     void processChannelStrip (int c, Scratch& sc) noexcept;

@@ -13,7 +13,7 @@ import type { Channel, InsertSlot } from '../core/types';
 import { sendNative, useNative } from '../native/bridge';
 import { Knob, Toggle, parsePan } from './controls';
 import { addPreset, applyPreset, deletePreset, makePreset, usePresets } from '../core/stripPresets';
-import { ChannelOutput, MonoStereoSwitch, SendRow, newInsert, replaceInsert, setInsertOffline, useSlotClicks } from './Strip';
+import { ChannelOutput, MonoStereoSwitch, SendRow, keyName, newInsert, replaceInsert, setInsertOffline, useSlotClicks } from './Strip';
 import { TallMeter } from './StripOverview';
 import { PluginPicker } from './PluginPicker';
 import { useEngineInputs } from './useEngine';
@@ -108,6 +108,7 @@ function Rack({ ch }: { ch: Channel }) {
             >
               {ins.offline && <span className="rs-off">OFF</span>}
               {name}
+              {ins.sidechain && <span className="rs-sc" title={`Sidechain from ${keyName(ins.sidechain.source)}${ins.sidechain.post ? ' (post fader)' : ''}`}> SC ← {keyName(ins.sidechain.source)}</span>}
             </button>
             <button className={'ins-lock' + (ins.recallSafe ? ' on' : '')} title="Recall safe" onClick={() => set(ch.inserts.map((x) => (x.id === ins.id ? { ...x, recallSafe: !x.recallSafe } : x)))}>
               {ins.recallSafe ? '🔒' : '🔓'}
@@ -121,6 +122,7 @@ function Rack({ ch }: { ch: Channel }) {
           anchor={picker.at}
           title={picker.slot ? 'Plugin' : undefined}
           current={picker.slot?.pluginId}
+          slotId={picker.slot?.id}
           offline={picker.slot?.offline}
           onOffline={picker.slot && nativeOn ? () => { const sl = picker.slot!; setPicker(null); setInsertOffline(sl.id, !sl.offline); } : undefined}
           onClose={() => setPicker(null)}

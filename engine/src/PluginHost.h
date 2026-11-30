@@ -22,8 +22,16 @@ public:
     HostedInsert (std::unique_ptr<juce::AudioPluginInstance> instance, int stripChannels, double sampleRate, int maxBlock);
     ~HostedInsert() override;
 
-    /** Audio thread: process the strip's channels in place. */
-    void process (float* const* chans, int numChans, int numSamples) noexcept;
+    /** Audio thread: process the strip's channels in place. `key` (keyChannels, times keyGain)
+        feeds the plugin's sidechain input when it is switched on (null: silence). */
+    void process (float* const* chans, int numChans, int numSamples,
+                  const float* const* key = nullptr, int keyChannels = 0, float keyGain = 1.0f) noexcept;
+
+    /** The plugin has a sidechain (aux) input. */
+    bool hasSidechainInput() const noexcept { return sidechainCapable; }
+    bool sidechainEnabled() const noexcept { return sidechainOn; }
+    /** Message thread: switch the plugin's sidechain input on / off (re-prepares the plugin). */
+    void setSidechain (bool on);
 
     /** Message thread, audio stopped: re-prepare for a new sample rate / block size. */
     void prepare (double sampleRate, int maxBlock);
@@ -55,6 +63,12 @@ private:
 
     std::unique_ptr<juce::AudioPluginInstance> instance;
     int stripChannels, pluginChannels = 2;
+    int mainChannels = 2;       // the plugin's main input / output width
+    int sidechainChannels = 0;  // its sidechain input width while switched on
+    bool sidechainCapable = false, sidechainOn = false;
+    double preparedRate = 48000;
+    int preparedBlock = 512;
+    bool applyLayout (bool withSidechain);
     juce::AudioBuffer<float> scratch;
     juce::AudioBuffer<float> bypassDelay; // keeps latency constant when bypassed (PDC stays valid)
     int bypassPos = 0;
@@ -142,6 +156,7 @@ private:
         uint64_t generation = 0; // distinguishes a re-created slot from a stale async load
         bool loading = false;
         bool bypass = false;
+        bool sidechain = false; // a key source is chosen for this plugin
     };
     uint64_t nextGeneration = 1;
     // sequential loading: one plugin at a time, settings applied before it joins the audio path

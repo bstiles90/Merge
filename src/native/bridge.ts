@@ -45,6 +45,8 @@ export interface NativeInsert {
   format?: string;
   /** an Audio Unit without Apple Silicon code: macOS runs it in a helper process (Rosetta) */
   intelOnly?: boolean;
+  /** the plugin has a sidechain input (a key can be chosen for it) */
+  sidechain?: boolean;
 }
 
 export interface NativeDevice {
@@ -440,7 +442,7 @@ function onMessage(m: any) {
       setInsert(m.slotId, { loading: true, error: undefined });
       break;
     case 'insert.ready': {
-      setInsert(m.slotId, { loading: false, name: m.name, latency: m.latency, hasEditor: m.hasEditor, params: m.params, error: undefined, vendor: m.vendor, version: m.version, format: m.format, intelOnly: !!m.intelOnly });
+      setInsert(m.slotId, { loading: false, name: m.name, latency: m.latency, hasEditor: m.hasEditor, params: m.params, error: undefined, vendor: m.vendor, version: m.version, format: m.format, intelOnly: !!m.intelOnly, sidechain: !!m.sidechain });
       if (m.intelOnly) noteIntelOnly(m.name);
       const slot = findSlot(stateOnly(useConsole.getState()), m.slotId);
       if (slot?.state && !m.stateApplied) {

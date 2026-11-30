@@ -58,18 +58,9 @@ struct SlowStep
 HostedInsert::HostedInsert (std::unique_ptr<juce::AudioPluginInstance> inst, int stripCh, double sr, int block)
     : instance (std::move (inst)), stripChannels (stripCh)
 {
-    instance->disableNonMainBuses();
-    // Prefer the strip's own width (mono channels, stereo buses); fall back to stereo.
-    auto tryLayout = [this] (const juce::AudioChannelSet& set) {
-        juce::AudioProcessor::BusesLayout l;
-        l.inputBuses.add (set);
-        l.outputBuses.add (set);
-        return instance->setBusesLayout (l);
-    };
-    if (! (stripCh == 1 && tryLayout (juce::AudioChannelSet::mono())))
-        tryLayout (juce::AudioChannelSet::stereo());
-
-    pluginChannels = juce::jmax (1, juce::jmax (instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels()));
+    // a second input bus is the sidechain (Trackspacer, compressors with an external key...)
+    sidechainCapable = instance->getBusCount (true) > 1;
+    applyLayout (false);
     prepare (sr, block);
 
     auto& params = instance->getParameters();
@@ -83,6 +74,47 @@ HostedInsert::HostedInsert (std::unique_ptr<juce::AudioPluginInstance> inst, int
     instance->addListener (this);
 }
 
+/** The strip's own width on the main bus (mono channels, stereo buses), falling back to stereo;
+    with the sidechain input on (stereo, else mono) when asked and the plugin takes it. */
+bool HostedInsert::applyLayout (bool withSidechain)
+{
+    auto tryLayout = [this] (const juce::AudioChannelSet& main, const juce::AudioChannelSet& side) {
+        juce::AudioProcessor::BusesLayout l;
+        l.inputBuses.add (main);
+        for (int b = 1; b < instance->getBusCount (true); ++b) l.inputBuses.add (b == 1 ? side : juce::AudioChannelSet::disabled());
+        l.outputBuses.add (main);
+        for (int b = 1; b < instance->getBusCount (false); ++b) l.outputBuses.add (juce::AudioChannelSet::disabled());
+        return instance->setBusesLayout (l);
+    };
+    bool ok = false, sideOn = false;
+    for (const auto& main : stripChannels == 1 ? std::vector<juce::AudioChannelSet> { juce::AudioChannelSet::mono(), juce::AudioChannelSet::stereo() }
+                                               : std::vector<juce::AudioChannelSet> { juce::AudioChannelSet::stereo() })
+    {
+        if (withSidechain && sidechainCapable)
+            for (const auto& side : { juce::AudioChannelSet::stereo(), juce::AudioChannelSet::mono() })
+                if (tryLayout (main, side)) { ok = sideOn = true; break; }
+        if (! ok) ok = tryLayout (main, juce::AudioChannelSet::disabled());
+        if (ok) break;
+    }
+    if (! ok) instance->disableNonMainBuses();
+    sidechainOn = sideOn;
+    mainChannels = juce::jmax (1, instance->getMainBusNumInputChannels());
+    sidechainChannels = sideOn && instance->getBusCount (true) > 1 ? instance->getChannelCountOfBus (true, 1) : 0;
+    pluginChannels = juce::jmax (1, juce::jmax (instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels()));
+    return sideOn;
+}
+
+void HostedInsert::setSidechain (bool on)
+{
+    if (! sidechainCapable || on == sidechainOn) return;
+    {
+        const juce::ScopedLock sl (instance->getCallbackLock()); // the audio thread passes audio through meanwhile
+        instance->releaseResources();
+        applyLayout (on);
+    }
+    prepare (preparedRate, preparedBlock);
+}
+
 HostedInsert::~HostedInsert()
 {
     for (auto* p : instance->getParameters()) p->removeListener (this);
@@ -94,6 +126,8 @@ void HostedInsert::prepare (double sr, int block)
 {
     const juce::ScopedLock sl (instance->getCallbackLock());
     instance->releaseResources();
+    preparedRate = sr;
+    preparedBlock = block;
     instance->setRateAndBufferSizeDetails (sr, block);
     instance->prepareToPlay (sr, block);
     scratch.setSize (pluginChannels, block);
@@ -103,7 +137,7 @@ void HostedInsert::prepare (double sr, int block)
     bypassPos = 0;
 }
 
-void HostedInsert::process (float* const* chans, int numChans, int n) noexcept
+void HostedInsert::process (float* const* chans, int numChans, int n, const float* const* key, int keyChannels, float keyGain) noexcept
 {
     const int lat = latency.load();
     if (bypass.load())
@@ -131,8 +165,19 @@ void HostedInsert::process (float* const* chans, int numChans, int n) noexcept
     const juce::ScopedTryLock lock (instance->getCallbackLock());
     if (! lock.isLocked() || n > scratch.getNumSamples()) return; // plugin busy being reconfigured: pass through
 
-    for (int c = 0; c < pluginChannels; ++c)
+    for (int c = 0; c < mainChannels; ++c)
         scratch.copyFrom (c, 0, chans[juce::jmin (c, numChans - 1)], n);
+    // the sidechain input follows the main input in the buffer: the key, or silence
+    for (int c = 0; c < sidechainChannels; ++c)
+    {
+        const int ch = mainChannels + c;
+        if (ch >= scratch.getNumChannels()) break;
+        if (key != nullptr && keyChannels > 0 && key[juce::jmin (c, keyChannels - 1)] != nullptr)
+            scratch.copyFrom (ch, 0, key[juce::jmin (c, keyChannels - 1)], n, keyGain);
+        else
+            scratch.clear (ch, 0, n);
+    }
+    for (int c = mainChannels + sidechainChannels; c < pluginChannels; ++c) scratch.clear (c, 0, n);
     juce::AudioBuffer<float> view (scratch.getArrayOfWritePointers(), pluginChannels, n);
     midi.clear();
     {
@@ -142,7 +187,7 @@ void HostedInsert::process (float* const* chans, int numChans, int n) noexcept
         cpuTicks.fetch_add (juce::Time::getHighResolutionTicks() - t0, std::memory_order_relaxed);
     }
 
-    if (numChans == 1 && pluginChannels > 1)
+    if (numChans == 1 && mainChannels > 1)
     {
         // mono strip through a stereo-only plugin: fold back to mono
         juce::FloatVectorOperations::copy (chans[0], scratch.getReadPointer (0), n);
@@ -152,7 +197,7 @@ void HostedInsert::process (float* const* chans, int numChans, int n) noexcept
     else
     {
         for (int c = 0; c < numChans; ++c)
-            juce::FloatVectorOperations::copy (chans[c], scratch.getReadPointer (juce::jmin (c, pluginChannels - 1)), n);
+            juce::FloatVectorOperations::copy (chans[c], scratch.getReadPointer (juce::jmin (c, mainChannels - 1)), n);
     }
 }
 
@@ -620,6 +665,16 @@ bool PluginHost::syncInserts (const std::vector<InsertSpec>& specs)
         {
             existing->second.bypass = s.bypass;
             if (existing->second.insert) existing->second.insert->bypass = s.bypass;
+            if (existing->second.sidechain != s.sidechain)
+            {
+                existing->second.sidechain = s.sidechain;
+                if (auto& ins = existing->second.insert; ins && ins->hasSidechainInput())
+                {
+                    ins->setSidechain (s.sidechain);
+                    std::cout << "[insert] sidechain " << (ins->sidechainEnabled() ? "on" : "off") << " for " << ins->plugin().getName() << " (" << s.slotId << ")" << std::endl;
+                    changed = true; // the plan is rebuilt with the plugin's new latency
+                }
+            }
             if (auto* w = dynamic_cast<EditorWindow*> (existing->second.editor.get())) w->setBypassed (s.bypass);
             continue;
         }
@@ -629,6 +684,7 @@ bool PluginHost::syncInserts (const std::vector<InsertSpec>& specs)
         slot.strip = s.strip;
         slot.channels = s.channels;
         slot.bypass = s.bypass;
+        slot.sidechain = s.sidechain;
         slot.generation = nextGeneration++;
         const auto desc = findDescription (s.pluginId);
         if (! desc)
@@ -704,6 +760,7 @@ void PluginHost::pumpLoadQueue()
                 auto ins = std::make_shared<HostedInsert> (std::move (inst), stripChannels, sampleRate, maxBlock);
                 ins->setCrashName (slotId);
                 ins->bypass = sl.bypass;
+                if (sl.sidechain && ins->hasSidechainInput()) ins->setSidechain (true);
                 // its saved settings first, while nothing is rendering it yet
                 bool stateApplied = false;
                 if (auto ps = pendingStates.find (slotId); ps != pendingStates.end())
@@ -726,7 +783,7 @@ void PluginHost::pumpLoadQueue()
                              { "latency", ins->getLatency() }, { "hasEditor", p.hasEditor() }, { "channels", ins->getPluginChannels() },
                              { "stateApplied", stateApplied }, { "params", ins->describeParams() },
                              { "vendor", desc.manufacturerName }, { "version", desc.version }, { "format", desc.pluginFormatName },
-                             { "intelOnly", intelOnly } }));
+                             { "intelOnly", intelOnly }, { "sidechain", ins->hasSidechainInput() } }));
                 if (onInstancesChanged) onInstancesChanged(); // now it joins the audio path
                 finishLoad();
             });

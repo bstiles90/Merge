@@ -17,6 +17,11 @@ import { closeDrawer, openDrawer, toggleRack, useUi } from './uiState';
 
 /** A plugin's name for a rack slot: without the channel-format suffix Waves and others add
  *  ("CLA-76 (m)", "RDeEsser (s)", "Pro-Q 4 (Mono)"); the full name is in the slot's tooltip. */
+/** A sidechain source's name ("ch3" -> its channel name). */
+export const keyName = (id: string) => {
+  const st = useConsole.getState();
+  return (id.startsWith('bus') ? st.buses : st.channels).find((x) => x.id === id)?.name ?? id;
+};
 export const rackName = (name: string) => name.replace(/\s*\((m|s|mono|stereo|m>s|m->s|mono\/stereo)\)\s*$/i, '').trim() || name;
 
 export function sameRef(a: StripRef | null, b: StripRef | null) {
@@ -278,6 +283,7 @@ function RackSection({ inserts, onSelect, onAdd, onBypass, onReplace }: {
               )}
               {ins?.offline && <span className="rs-off">OFF</span>}
               {ins ? <span className={'rs-name' + (rackName(name).length > 9 ? ' long' : '')}>{rackName(name)}</span> : addable ? '+' : ''}
+              {ins?.sidechain && <span className="rs-sc" title={`Sidechain from ${keyName(ins.sidechain.source)}${ins.sidechain.post ? ' (post fader)' : ''}`}>SC</span>}
               {ins?.recallSafe && <span className="rs-lock" title="Recall safe">🔒</span>}
             </div>
           );
@@ -287,6 +293,7 @@ function RackSection({ inserts, onSelect, onAdd, onBypass, onReplace }: {
           anchor={picker.at}
           title={picker.slot ? 'Plugin' : undefined}
           current={picker.slot?.pluginId}
+          slotId={picker.slot?.id}
           offline={picker.slot?.offline}
           onOffline={picker.slot && nativeOn ? () => { const sl = picker.slot!; setPicker(null); setInsertOffline(sl.id, !sl.offline); } : undefined}
           onClose={() => setPicker(null)}

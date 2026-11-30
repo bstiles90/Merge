@@ -1,3 +1,4 @@
+#include <functional>
 #include "Plan.h"
 #include "PluginHost.h"
 
@@ -28,9 +29,19 @@ static std::vector<InsertRef> parseInserts (const juce::var& arr, const juce::St
     if (auto* a = arr.getArray())
         for (auto& ins : *a)
         {
-            InsertSpec spec { strip, ins["id"].toString(), ins["pluginId"].toString(), (bool) ins["bypass"], channels };
+            // sidechain key: {"src": "ch5" | "bus2", "post": false}
+            int key = -1;
+            const auto sc = ins["sc"];
+            if (sc.isObject())
+            {
+                const auto src = sc["src"].toString();
+                if (src.startsWith ("ch")) key = src.substring (2).getIntValue() - 1;
+                else if (src.startsWith ("bus")) key = kNumChannels + busIndex (src);
+                if (key < 0 || key >= kNumChannels + kNumBuses || src == strip) key = -1;
+            }
+            InsertSpec spec { strip, ins["id"].toString(), ins["pluginId"].toString(), (bool) ins["bypass"], channels, key >= 0 };
             if (out) out->push_back (spec);
-            if ((int) refs.size() < kMaxInserts) refs.push_back ({ spec.slotId, resolve ? resolve (spec.slotId) : nullptr });
+            if ((int) refs.size() < kMaxInserts) refs.push_back ({ spec.slotId, resolve ? resolve (spec.slotId) : nullptr, key, key >= 0 && (bool) sc["post"] });
         }
     return refs;
 }
@@ -186,6 +197,36 @@ std::unique_ptr<MixPlan> parsePlan (const juce::var& json, double /*sampleRate*/
     if (auto* d = tb["dest"].getArray())
         for (auto& id : *d)
             if (const int b = busIndex (id.toString()); b >= 0 && b < kNumBuses) plan->talkbackDest[(size_t) b] = true;
+
+    // sidechain keys. A channel's plugin can only be keyed from another channel (buses run after
+    // the channels); a channel keyed from a channel runs a level after it, and a key that would
+    // make a loop (A keyed from B keyed from A) is dropped. Buses and Main LR can be keyed from
+    // channels and buses: the mixer checks a bus key is ready before using it (Mixer::keyFor).
+    {
+        std::array<int, kNumChannels> state {}; // 0 new, 1 visiting, 2 done
+        std::function<int (int)> level = [&] (int c) -> int {
+            if (state[(size_t) c] == 2) return plan->chanLevel[(size_t) c];
+            if (state[(size_t) c] == 1) return -1; // loop
+            state[(size_t) c] = 1;
+            int lv = 0;
+            for (auto& r : plan->channels[(size_t) c].inserts)
+            {
+                if (r.keyStrip < 0) continue;
+                if (r.keyStrip >= kNumChannels) { r.keyStrip = -1; continue; } // a bus can't key a channel
+                const int up = level (r.keyStrip);
+                if (up < 0) { r.keyStrip = -1; continue; }                       // would loop
+                lv = juce::jmax (lv, up + 1);
+            }
+            state[(size_t) c] = 2;
+            plan->chanLevel[(size_t) c] = lv;
+            return lv;
+        };
+        for (int c = 0; c < kNumChannels; ++c) plan->maxChanLevel = juce::jmax (plan->maxChanLevel, level (c));
+        auto mark = [&] (const std::vector<InsertRef>& list) { for (auto& r : list) if (r.keyStrip >= 0) plan->isKey[(size_t) r.keyStrip] = true; };
+        for (auto& c : plan->channels) mark (c.inserts);
+        for (auto& b : plan->buses) mark (b.inserts);
+        mark (plan->main.inserts);
+    }
 
     return plan;
 }

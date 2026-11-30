@@ -34,6 +34,9 @@ export interface InsertSlot {
   recallSafe?: boolean;
   /** switched off: kept in the show with its settings, but not loaded (e.g. it crashed Merge) */
   offline?: boolean;
+  /** sidechain key: the strip ("ch3", "bus2") feeding the plugin's sidechain input, after its
+   *  rack, before its fader (post: after the fader) */
+  sidechain?: { source: string; post?: boolean };
 }
 
 /** What a strip's recall safe can protect (LV1-style), down to individual plugin slots. */

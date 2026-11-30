@@ -4,12 +4,42 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { listPlugins, type PluginDescriptor } from '../core/plugins';
+import { insertOwner, sidechainSources, withSidechain } from '../core/sidechain';
+import { useConsole } from '../core/store';
 import { useNative } from '../native/bridge';
 import { usePluginsVersion } from './NativePanel';
 
 const fmtLabel = (f: string) => (f === 'builtin' ? 'Built-in' : f.toUpperCase());
 
-export function PluginPicker({ anchor, onPick, onClose, title, onNone, onOpen, current, offline, onOffline }: {
+/** Sidechain: which strip feeds this plugin's sidechain input (for plugins that have one). */
+function SidechainRow({ slotId }: { slotId: string }) {
+  const s = useConsole();
+  const capable = useNative((st) => !!st.inserts[slotId]?.sidechain);
+  const owner = insertOwner(s, slotId);
+  const slot = owner && (owner.kind === 'main' ? s.main.inserts : owner.kind === 'channel' ? s.channels.find((c) => c.id === owner.id)?.inserts : s.buses.find((b) => b.id === owner.id)?.inserts)?.find((i) => i.id === slotId);
+  if (!owner || !slot || (!capable && !slot.sidechain)) return null;
+  const sc = slot.sidechain;
+  const sources = sidechainSources(s, owner);
+  const set = (next: typeof sc) => s.update((st) => withSidechain(st, slotId, next));
+  return (
+    <div className="pp-sidechain" title="The strip whose signal drives this plugin's sidechain (key) input, after its plugins: pre or post its fader">
+      <span className="pp-sc-label">Sidechain</span>
+      <select value={sc?.source ?? ''} onChange={(e) => set(e.target.value ? { source: e.target.value, post: sc?.post } : undefined)}>
+        <option value="">None</option>
+        {sources.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+        {sc && !sources.some((x) => x.id === sc.source) && <option value={sc.source}>{sc.source} (not allowed here)</option>}
+      </select>
+      {sc && (
+        <button className={'chip' + (sc.post ? ' on' : '')} title="Pre: the source before its fader (default) · Post: after its fader and mute" onClick={() => set({ ...sc, post: !sc.post })}>
+          {sc.post ? 'POST' : 'PRE'}
+        </button>
+      )}
+      {!capable && <span className="hint">no sidechain input</span>}
+    </div>
+  );
+}
+
+export function PluginPicker({ anchor, onPick, onClose, title, onNone, onOpen, current, offline, onOffline, slotId }: {
   anchor: DOMRect;
   onPick: (p: PluginDescriptor) => void;
   onClose: () => void;
@@ -23,6 +53,8 @@ export function PluginPicker({ anchor, onPick, onClose, title, onNone, onOpen, c
   /** the slot is switched off (not loaded); onOffline turns it on / off */
   offline?: boolean;
   onOffline?: () => void;
+  /** a used slot: its sidechain source can be chosen here */
+  slotId?: string;
 }) {
   const version = usePluginsVersion();
   const nativeOn = useNative((st) => st.status === 'connected');
@@ -83,6 +115,7 @@ export function PluginPicker({ anchor, onPick, onClose, title, onNone, onOpen, c
           <button key={f} className={'chip' + (fmt === f ? ' on' : '')} onClick={() => setFmt(f)}>{f === 'all' ? 'All' : fmtLabel(f)}</button>
         ))}
       </div>
+      {slotId && <SidechainRow slotId={slotId} />}
       {(onNone || onOpen || onOffline) && (
         <div className="pp-slot-actions">
           {onOffline && (

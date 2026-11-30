@@ -33,6 +33,10 @@ struct InsertRef
 {
     juce::String slotId;
     std::shared_ptr<HostedInsert> insert; // null if the plugin isn't loaded (yet)
+    /** sidechain key: the strip feeding the plugin's sidechain input (channel c, or
+        kNumChannels + bus; -1 none), after its plugin rack, before (or after) its fader */
+    int keyStrip = -1;
+    bool keyPost = false;
 };
 
 struct ChannelPlan
@@ -110,6 +114,11 @@ struct MixPlan
     float talkbackGain = 0;
     int talkbackInput = -1;
     std::array<bool, kNumBuses> talkbackDest {};
+    /** sidechain: strips another plugin is keyed from (their post-rack signal is kept each block) */
+    std::array<bool, kNumChannels + kNumBuses> isKey {};
+    /** channels keyed from other channels run after them: processing level per channel */
+    std::array<int, kNumChannels> chanLevel {};
+    int maxChanLevel = 0;
 };
 
 /** Inserts referenced by a plan, by strip ("ch1", "bus3", "main"), for the plugin host. */
@@ -120,6 +129,7 @@ struct InsertSpec
     juce::String pluginId;
     bool bypass = false;
     int channels = 2; // the strip's width: 1 for mono channels, 2 for stereo channels / buses / main
+    bool sidechain = false; // a key source is chosen: the plugin's sidechain input is switched on
 };
 
 /**

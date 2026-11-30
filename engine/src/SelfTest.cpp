@@ -988,6 +988,44 @@ void testPluginHosting (const juce::String& pluginPath)
             else
                 std::cout << "  (one CPU: " << bdetail << ")" << std::endl;
         }
+
+        // sidechain: channel 2 (no source of its own) carries the test plugin keyed from channel 1,
+        // which isn't in the mix: what comes out is channel 1's key (pre fader, then post fader),
+        // nothing without the key; a bus plugin keyed from a channel works the same way
+        {
+            auto scPlan = [&] (const juce::String& sc, float ch1Post, bool onBus) {
+                juce::String chans;
+                for (int i = 0; i < 32; ++i)
+                {
+                    const juce::String ins = (! onBus && i == 1) ? "[{\"id\":\"scA\",\"pluginId\":\"" + pluginId + "\",\"bypass\":false" + sc + "}]" : juce::String ("[]");
+                    chans << (i ? "," : "") << "{\"src\":{\"kind\":\"" << (i == 0 ? "tone" : "none") << "\",\"freq\":1000},\"gain\":1,\"inserts\":" << ins
+                          << ",\"pan\":0,\"post\":" << (i == 0 ? ch1Post : 1.0f) << ",\"main\":" << (i == 0 ? 0 : 1) << ",\"sends\":[],\"cue\":0}";
+                }
+                const juce::String bus = onBus ? "{\"id\":\"bus9\",\"out\":1,\"to\":\"main\",\"inserts\":[{\"id\":\"scA\",\"pluginId\":\"" + pluginId + "\",\"bypass\":false" + sc + "}]}"
+                                               : juce::String ("{\"id\":\"bus9\",\"out\":1,\"to\":\"main\",\"inserts\":[]}");
+                return juce::JSON::parse ("{\"channels\":[" + chans + "],\"buses\":[" + bus + "],\"main\":{\"out\":1,\"inserts\":[]},"
+                                          "\"monitor\":{\"source\":\"main\",\"gain\":1},\"outputs\":[{\"src\":\"main\",\"side\":0},{\"src\":\"main\",\"side\":1}]}");
+            };
+            auto level = [&] (const juce::var& plan) {
+                e.handleMessage (0, planMsg (plan));
+                for (int i = 0; i < 300 && (e.host().numLoading() > 0 || ! e.host().find ("scA")); ++i) pump (10);
+                e.handleMessage (0, planMsg (plan)); // with the instance (and its sidechain switched on)
+                pump (20);
+                return render (e.mixer(), 60, 20, 2)[0];
+            };
+            const float none = level (scPlan ("", 1.0f, false));
+            const float pre = level (scPlan (",\"sc\":{\"src\":\"ch1\",\"post\":false}", 0.5f, false));
+            const float post = level (scPlan (",\"sc\":{\"src\":\"ch1\",\"post\":true}", 0.5f, false));
+            const float onBus = level (scPlan (",\"sc\":{\"src\":\"ch1\",\"post\":false}", 1.0f, true));
+            const auto ins = e.host().find ("scA");
+            check (ins != nullptr && ins->hasSidechainInput(), "a plugin's sidechain input is detected");
+            check (none < 1e-4f && pre > 0.05f && std::abs (post - 0.5f * pre) < 0.01f,
+                   "sidechain: the key comes from the chosen channel, pre or post its fader",
+                   "none " + juce::String (none, 4) + ", pre " + juce::String (pre, 4) + ", post " + juce::String (post, 4));
+            check (onBus > 0.05f, "sidechain: a bus plugin keyed from a channel", juce::String (onBus, 4));
+            e.handleMessage (0, planMsg (tonePlan (2)));
+            pump (20);
+        }
     }
 }
 

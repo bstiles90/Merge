@@ -1309,3 +1309,10 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 /* plugin loading progress lives in the top bar's left group and shrinks to fit (never pushes the menus) */
 .tb-left .load-chip { flex: 0 1 300px; min-width: 0; max-width: 300px; margin: 0 0 0 var(--s-3); }
 .tb-left .load-text { min-width: 0; }
+
+/* plugin picker: the sidechain (key) source of the slot's plugin */
+.pp-sidechain { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border-subtle); }
+.pp-sidechain select { flex: 1; min-width: 0; }
+.pp-sc-label { font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--text-secondary); }
+/* a rack slot whose plugin is keyed from another strip */
+.rs-sc { flex: 0 0 auto; font-size: 7px; font-weight: 800; color: var(--accent); margin-left: 2px; }

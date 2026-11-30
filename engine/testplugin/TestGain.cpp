@@ -19,7 +19,8 @@ class TestGain final : public juce::AudioProcessor
 public:
     TestGain()
         : AudioProcessor (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo())
-                                           .withOutput ("Out", juce::AudioChannelSet::stereo()))
+                                           .withOutput ("Out", juce::AudioChannelSet::stereo())
+                                           .withInput ("Sidechain", juce::AudioChannelSet::stereo(), false))
     {
         addParameter (gain = new juce::AudioParameterFloat ({ "gain", 1 }, "Gain", -24.0f, 24.0f, 0.0f));
         addParameter (invert = new juce::AudioParameterBool ({ "invert", 1 }, "Invert", false));
@@ -29,7 +30,10 @@ public:
     bool isBusesLayoutSupported (const BusesLayout& l) const override
     {
         const auto in = l.getMainInputChannelSet(), out = l.getMainOutputChannelSet();
-        return in == out && (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
+        // the sidechain (test hook: its signal is added to the output) is off, mono or stereo
+        const auto sc = l.inputBuses.size() > 1 ? l.inputBuses[1] : juce::AudioChannelSet::disabled();
+        const bool scOk = sc.isDisabled() || sc == juce::AudioChannelSet::mono() || sc == juce::AudioChannelSet::stereo();
+        return scOk && in == out && (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
     }
 
     void prepareToPlay (double, int) override
@@ -37,7 +41,7 @@ public:
         // test hook: MERGE_TEST_PLUGIN_BURN_US = CPU time to spend per block, like a heavy plugin
         burnUs = juce::SystemStats::getEnvironmentVariable ("MERGE_TEST_PLUGIN_BURN_US", "0").getIntValue();
         stallMs = juce::SystemStats::getEnvironmentVariable ("MERGE_TEST_PLUGIN_STALL_MS", "0").getIntValue();
-        const int ch = getTotalNumInputChannels();
+        const int ch = juce::jmax (1, getMainBusNumInputChannels());
         delay.setSize (ch, 64);
         delay.clear();
         pos = 0;
@@ -62,6 +66,14 @@ public:
             }
         }
         pos = (pos + n) % 64;
+        // sidechain on: its signal is added to the output, so a test can see which key arrived
+        if (getBusCount (true) > 1 && getBus (true, 1)->isEnabled())
+        {
+            const int main = getMainBusNumOutputChannels(), sc0 = getMainBusNumInputChannels(), scN = getBus (true, 1)->getNumberOfChannels();
+            for (int c = 0; c < main; ++c)
+                if (scN > 0 && sc0 + juce::jmin (c, scN - 1) < buf.getNumChannels())
+                    buf.addFrom (c, 0, buf, sc0 + juce::jmin (c, scN - 1), 0, n);
+        }
         // test hook: MERGE_TEST_PLUGIN_STALL_MS = stall once, the first time any instance runs on a
         // Merge worker thread (a plugin that hangs off the audio thread)
         stallMs = std::atoi (std::getenv ("MERGE_TEST_PLUGIN_STALL_MS") ? std::getenv ("MERGE_TEST_PLUGIN_STALL_MS") : "0");

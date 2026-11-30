@@ -3,6 +3,7 @@
 // in TypeScript. The engine only renders gains and DSP parameters. Mirrors
 // engine/src/Plan.cpp.
 
+import { busesKeyedFrom, planSidechain, type InsertOwner } from './sidechain';
 import { anySolo, busMuteReason, computeBusGain, computeChannelGains, computeMainGain, computeMonitorGain, dbToGain, soloInPlace, soloSilences } from './mix';
 import { isPreFader, sendTap } from './sends';
 import { playbackClips } from './multitrack';
@@ -12,9 +13,16 @@ export interface PlanInsert {
   id: string;
   pluginId: string;
   bypass: boolean;
+  /** sidechain key source and tap */
+  sc?: { src: string; post: boolean };
 }
 
-const inserts = (list: InsertSlot[]): PlanInsert[] => list.filter((i) => !i.offline).map((i) => ({ id: i.id, pluginId: i.pluginId, bypass: i.bypass }));
+/** A strip's plugins for the engine; with its sidechain key when one is chosen (and still allowed). */
+const inserts = (list: InsertSlot[], s?: ConsoleState, owner?: InsertOwner): PlanInsert[] =>
+  list.filter((i) => !i.offline).map((i) => {
+    const sc = s && owner ? planSidechain(s, owner, i) : undefined;
+    return { id: i.id, pluginId: i.pluginId, bypass: i.bypass, ...(sc ? { sc } : {}) };
+  });
 const r = (x: number) => Math.round(x * 1e6) / 1e6; // keep the JSON small and stable
 
 /** Where a bus goes: 'main', another bus id, or '' (outputs only). Loops are cut. */
@@ -32,6 +40,8 @@ function feeds(s: Pick<ConsoleState, 'buses'>, id: string): string[] {
   if (!b) return [];
   const out = b.output && b.output !== 'main' && b.output !== 'none' ? [b.output] : [];
   for (const [t, snd] of Object.entries(b.sends ?? {})) if (snd.on && t !== id && !out.includes(t)) out.push(t);
+  // a bus whose plugin is keyed from this one (sidechain) runs after it, like a bus it feeds
+  for (const t of busesKeyedFrom(s, id)) if (!out.includes(t)) out.push(t);
   return out;
 }
 
@@ -99,7 +109,7 @@ export function buildMixPlan(s: ConsoleState) {
         ...(ch.inputMode === 'playback' ? { clips: playbackClips(s, ch.id) } : {}),
         gain: r(dbToGain(ch.gainDb) * (ch.phaseInvert ? -1 : 1)),
         delayMs: ch.delayMs,
-        inserts: inserts(ch.inserts),
+        inserts: inserts(ch.inserts, s, { kind: 'channel', id: ch.id }),
         pan: ch.pan,
         post: r(g.post),
         main: ch.mainAssign ? 1 : 0,
@@ -122,13 +132,13 @@ export function buildMixPlan(s: ConsoleState) {
         cuePre: b.solo && solo && pfl ? 1 : 0,
         cuePost: b.solo && solo && !pfl ? 1 : 0,
         delayMs: b.delayMs,
-        inserts: inserts(b.inserts),
+        inserts: inserts(b.inserts, s, { kind: 'bus', id: b.id }),
         to: busTarget(s, b.id),
         ...(b.sends && Object.keys(b.sends).length ? { sends: busSends(s, b, busMuteReason(s, b).muted || soloSilences(s, 'bus', b.id)) } : {}),
       };
     }),
     busOrder: busOrder(s),
-    main: { out: r(computeMainGain(s)), delayMs: s.main.delayMs, inserts: inserts(s.main.inserts) },
+    main: { out: r(computeMainGain(s)), delayMs: s.main.delayMs, inserts: inserts(s.main.inserts, s, { kind: 'main' }) },
     monitor: {
       source: solo ? 'cue' : s.monitor.source,
       gain: r(computeMonitorGain(s) * (s.talkback.active ? dbToGain(-20) : 1)),
