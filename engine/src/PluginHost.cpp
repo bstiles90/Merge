@@ -100,6 +100,9 @@ bool HostedInsert::applyLayout (bool withSidechain)
     sidechainOn = sideOn;
     mainChannels = juce::jmax (1, instance->getMainBusNumInputChannels());
     sidechainChannels = sideOn && instance->getBusCount (true) > 1 ? instance->getChannelCountOfBus (true, 1) : 0;
+    keyLine.setSize (sideOn ? juce::jmax (1, sidechainChannels) : 0, sideOn ? (int) preparedRate + 1 : 0);
+    keyLine.clear();
+    keyPos = 0;
     pluginChannels = juce::jmax (1, juce::jmax (instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels()));
     return sideOn;
 }
@@ -140,7 +143,7 @@ void HostedInsert::prepare (double sr, int block)
     wetGain = bypass.load() ? 0.0f : 1.0f;
 }
 
-void HostedInsert::process (float* const* chans, int numChans, int n, const float* const* key, int keyChannels, float keyGain) noexcept
+void HostedInsert::process (float* const* chans, int numChans, int n, const float* const* key, int keyChannels, float keyGain, int keyDelay) noexcept
 {
     const int lat = latency.load();
     const int dryCh = juce::jmin (numChans, dryBuf.getNumChannels());
@@ -185,11 +188,30 @@ void HostedInsert::process (float* const* chans, int numChans, int n, const floa
     {
         const int ch = mainChannels + c;
         if (ch >= scratch.getNumChannels()) break;
-        if (key != nullptr && keyChannels > 0 && key[juce::jmin (c, keyChannels - 1)] != nullptr)
-            scratch.copyFrom (ch, 0, key[juce::jmin (c, keyChannels - 1)], n, keyGain);
+        const float* src = key != nullptr && keyChannels > 0 ? key[juce::jmin (c, keyChannels - 1)] : nullptr;
+        float* dst = scratch.getWritePointer (ch);
+        const int len = keyLine.getNumSamples();
+        if (c < keyLine.getNumChannels() && len > 1)
+        {
+            // through the key line (always running, so a key switched on starts from real audio)
+            float* lineBuf = keyLine.getWritePointer (c);
+            const int d = juce::jlimit (0, len - 1, keyDelay);
+            int p = keyPos;
+            for (int i = 0; i < n; ++i)
+            {
+                lineBuf[p] = src != nullptr ? src[i] * keyGain : 0.0f;
+                int rd = p - d;
+                if (rd < 0) rd += len;
+                dst[i] = lineBuf[rd];
+                if (++p >= len) p = 0;
+            }
+        }
+        else if (src != nullptr)
+            juce::FloatVectorOperations::copyWithMultiply (dst, src, keyGain, n);
         else
-            scratch.clear (ch, 0, n);
+            juce::FloatVectorOperations::clear (dst, n);
     }
+    if (sidechainChannels > 0 && keyLine.getNumSamples() > 1) keyPos = (keyPos + n) % keyLine.getNumSamples();
     for (int c = mainChannels + sidechainChannels; c < pluginChannels; ++c) scratch.clear (c, 0, n);
     juce::AudioBuffer<float> view (scratch.getArrayOfWritePointers(), pluginChannels, n);
     midi.clear();

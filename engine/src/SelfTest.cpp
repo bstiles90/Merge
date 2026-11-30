@@ -199,6 +199,31 @@ void testMixer()
     p = render (m, 100);
     check (p[0] < 1e-4f, "fader/mute gain 0 silences main (smoothed, no click)", juce::String (p[0], 6));
 
+    // a delay that changes while audio plays (here a channel's delay; plugin delay compensation
+    // uses the same lines) crossfades over 10 ms instead of jumping: no click
+    {
+        auto withDelay = [] (double ms) {
+            auto plan = tonePlan (1);
+            plan["channels"][0].getDynamicObject()->setProperty ("delayMs", ms);
+            return plan;
+        };
+        m.setPlan (parsePlan (withDelay (0), kSr, nullptr, nullptr));
+        juce::AudioBuffer<float> out (4, kBlock);
+        float prev = 0, normal = 0, worst = 0;
+        auto run = [&] (int blocks, float& w) {
+            for (int b = 0; b < blocks; ++b)
+            {
+                m.process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
+                for (int i = 0; i < kBlock; ++i) { const float x = out.getReadPointer (0)[i]; w = juce::jmax (w, std::abs (x - prev)); prev = x; }
+            }
+        };
+        run (40, normal);
+        m.setPlan (parsePlan (withDelay (7.3), kSr, nullptr, nullptr)); run (20, worst);
+        m.setPlan (parsePlan (withDelay (2.1), kSr, nullptr, nullptr)); run (20, worst);
+        m.setPlan (parsePlan (withDelay (0), kSr, nullptr, nullptr));   run (20, worst);
+        check (worst < normal * 1.5f, "a delay change while playing crossfades (no click)", juce::String (worst, 4) + " vs tone's own " + juce::String (normal, 4));
+    }
+
     m.setPlan (parsePlan (tonePlan (1, "[]", "[{\"bus\":\"bus1\",\"gain\":0.5,\"pre\":true}]", 0.0f), kSr, nullptr, nullptr));
     p = render (m, 100);
     check (near (p[2], 0.0625, 0.002), "pre-fader send reaches bus 1 with fader down", juce::String (p[2], 4));
@@ -1031,6 +1056,31 @@ void testPluginHosting (const juce::String& pluginPath)
                    "sidechain: the key comes from the chosen channel, pre or post its fader",
                    "none " + juce::String (none, 4) + ", pre " + juce::String (pre, 4) + ", post " + juce::String (post, 4));
             check (onBus > 0.05f, "sidechain: a bus plugin keyed from a channel", juce::String (onBus, 4));
+
+            // sidechain key lined up with the audio at the plugin: channel 2 runs a 64-sample plugin, then
+            // the test plugin keyed from channel 1 (no plugins). The key must be delayed 64 samples to
+            // meet channel 2's audio. At 375 Hz, 64 samples is half a period: in time, the test plugin's
+            // output (its input 64 samples later) and the key cancel; unaligned they would add up.
+            {
+                juce::String chans;
+                for (int i = 0; i < 32; ++i)
+                {
+                    const juce::String ins = i == 1 ? "[{\"id\":\"keyA\",\"pluginId\":\"" + pluginId + "\",\"bypass\":false},{\"id\":\"keyB\",\"pluginId\":\"" + pluginId
+                                                          + "\",\"bypass\":false,\"sc\":{\"src\":\"ch1\",\"post\":false}}]" : juce::String ("[]");
+                    chans << (i ? "," : "") << "{\"src\":{\"kind\":\"" << (i < 2 ? "tone" : "none") << "\",\"freq\":375},\"gain\":1,\"inserts\":" << ins
+                          << ",\"pan\":0,\"post\":1,\"main\":" << (i == 1 ? 1 : 0) << ",\"sends\":[],\"cue\":0}";
+                }
+                const auto plan = juce::JSON::parse ("{\"channels\":[" + chans + "],\"buses\":[],\"main\":{\"out\":1,\"inserts\":[]},"
+                                                     "\"monitor\":{\"source\":\"main\",\"gain\":1},\"outputs\":[{\"src\":\"main\",\"side\":0},{\"src\":\"main\",\"side\":1}]}");
+                e.handleMessage (0, planMsg (plan));
+                for (int i = 0; i < 300 && (e.host().numLoading() > 0 || ! e.host().find ("keyA") || ! e.host().find ("keyB")); ++i) pump (10);
+                e.handleMessage (0, planMsg (plan));
+                pump (20);
+                const float level = render (e.mixer(), 80, 20, 2)[0];
+                check (level < 0.01f, "sidechain key delayed to meet the audio at the plugin (key and audio cancel at half a period)", juce::String (level, 4));
+                e.handleMessage (0, planMsg (tonePlan (2)));
+                pump (20);
+            }
 
             // bypass on and off while a tone plays through a plugin with latency: no click either way
             // (the dry path is kept in time and always running; the switch crossfades over 10 ms)

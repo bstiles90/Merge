@@ -268,26 +268,27 @@ void Mixer::prepare (double sr, int block, int, int)
     // noise reduction can add hundreds of ms); mid-rack send taps keep the smaller 16k lines
     pdcCap = juce::jmax (16000, (int) sr);
     const int pdcLen = pdcCap + 1;
+    const int fade = juce::jmax (16, (int) (0.010 * sr)); // delay changes crossfade over 10 ms
     for (auto& c : ch)
     {
         c.phase = 0; // test tone starts again from zero phase (the same render every time)
-        for (auto& d : c.delay) d.prepare ((int) sr + 1); // up to 1 s channel delay
-        for (auto& d : c.pdc) d.prepare (pdcLen);         // plugin delay compensation
+        for (auto& d : c.delay) d.prepare ((int) sr + 1, fade); // up to 1 s channel delay
+        for (auto& d : c.pdc) d.prepare (pdcLen, fade);         // plugin delay compensation
         for (auto& side : c.tapPdc)
-            for (auto& d : side) d.prepare (16384);
+            for (auto& d : side) d.prepare (16384, fade);
     }
     for (auto& b : bus)
     {
-        for (auto& d : b.delay) d.prepare ((int) sr + 1);
-        for (auto& d : b.chanPdc) d.prepare (pdcLen);
-        for (auto& d : b.outPdc) d.prepare (pdcLen);
-        for (auto& d : b.preLine) d.prepare (pdcLen);
-        for (auto& d : b.postLine) d.prepare (pdcLen);
-        for (auto& d : b.cuePdc) d.prepare (pdcLen);
+        for (auto& d : b.delay) d.prepare ((int) sr + 1, fade);
+        for (auto& d : b.chanPdc) d.prepare (pdcLen, fade);
+        for (auto& d : b.outPdc) d.prepare (pdcLen, fade);
+        for (auto& d : b.preLine) d.prepare (pdcLen, fade);
+        for (auto& d : b.postLine) d.prepare (pdcLen, fade);
+        for (auto& d : b.cuePdc) d.prepare (pdcLen, fade);
     }
-    for (auto& d : mainDirectPdc) d.prepare (pdcLen);
-    for (auto& d : cueDirectPdc) d.prepare (pdcLen);
-    for (auto& d : mainDelay) d.prepare ((int) (2 * sr) + 1); // lip-sync up to 2 s
+    for (auto& d : mainDirectPdc) d.prepare (pdcLen, fade);
+    for (auto& d : cueDirectPdc) d.prepare (pdcLen, fade);
+    for (auto& d : mainDelay) d.prepare ((int) (2 * sr) + 1, fade); // lip-sync up to 2 s
     chanBuf.setSize (kNumChannels * 2, maxBlock);
     tapBuf.setSize (kNumChannels * 2 * kMaxInserts, maxBlock);
     busBuf.setSize (kNumBuses * 2, maxBlock);
@@ -476,6 +477,7 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                 for (int x = 0; x < kNumBuses; ++x)
                     if (plan->buses[(size_t) b].sendGain[(size_t) x] > 0) inLat[x] = juce::jmax (inLat[x], outLat[b]);
         }
+        for (int b = 0; b < kNumBuses; ++b) blockOutLat[(size_t) b] = outLat[b];
         pdcSamples.store (mainIn, std::memory_order_relaxed);
         pdcWanted.store (wanted, std::memory_order_relaxed);
 
@@ -597,8 +599,8 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
 
         // the channels' cue (PFL / AFL) lined up with the buses' cue: a soloed channel and the bus
         // it feeds arrive together, as they do in Main LR
-        if (const int cd = mainIn - maxLat; cd > 0)
-            for (int i = 0; i < n; ++i) { cueL[i] = cueDirectPdc[0].run (cueL[i], cd); cueR[i] = cueDirectPdc[1].run (cueR[i], cd); }
+        cueDirectPdc[0].process (cueL, n, mainIn - maxLat);
+        cueDirectPdc[1].process (cueR, n, mainIn - maxLat);
 
         // ------------------------------------------------------------ talkback
         if (plan->talkbackGain > 0 && plan->talkbackInput >= 0 && plan->talkbackInput < ni && inPtrs[plan->talkbackInput])
@@ -683,7 +685,8 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                 const float cpost = st.cuePost.next (k);
                 qL += lr[0][i] * cpost;
                 qR += lr[1][i] * cpost;
-                if (cueDelay > 0) { qL = st.cuePdc[0].run (qL, cueDelay); qR = st.cuePdc[1].run (qR, cueDelay); }
+                qL = st.cuePdc[0].run (qL, cueDelay);
+                qR = st.cuePdc[1].run (qR, cueDelay);
                 cueL[i] += qL;
                 cueR[i] += qR;
                 pl = juce::jmax (pl, std::abs (lr[0][i]));
@@ -737,10 +740,10 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                 for (int side = 0; side < 2; ++side)
                 {
                     float* dst = bp.to == -2 ? mainFromBuses.getWritePointer (side) : busFeed.getWritePointer (bp.to * 2 + side);
-                    if (od > 0)
-                        for (int i = 0; i < n; ++i) dst[i] += st.outPdc[(size_t) side].run (lr[side][i], od);
-                    else
-                        juce::FloatVectorOperations::add (dst, lr[side], n);
+                    float* t = busPre.getWritePointer (side); // free again: its sends are done
+                    juce::FloatVectorOperations::copy (t, lr[side], n);
+                    st.outPdc[(size_t) side].process (t, n, od);
+                    juce::FloatVectorOperations::add (dst, t, n);
                 }
             }
           }
@@ -749,19 +752,29 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
         // ------------------------------------------------------------ main
         {
             // channels straight to Main LR, lined up with the bus paths, plus the buses
-            if (const int md = mainIn - maxLat; md > 0)
-                for (int i = 0; i < n; ++i) { mainL[i] = mainDirectPdc[0].run (mainL[i], md); mainR[i] = mainDirectPdc[1].run (mainR[i], md); }
+            mainDirectPdc[0].process (mainL, n, mainIn - maxLat);
+            mainDirectPdc[1].process (mainR, n, mainIn - maxLat);
             juce::FloatVectorOperations::add (mainL, mainFromBuses.getReadPointer (0), n);
             juce::FloatVectorOperations::add (mainR, mainFromBuses.getReadPointer (1), n);
             float* lr[2] = { mainL, mainR };
+            int mainLatSoFar = mainIn;
             for (auto& r : plan->main.inserts)
-                if (r.insert) { const float* kp[2] {}; float kg = 1; const bool k = keyFor (r, -1, kp, kg); r.insert->process (lr, 2, n, k ? kp : nullptr, 2, kg); }
+                if (r.insert)
+                {
+                    const float* kp[2] {};
+                    float kg = 1;
+                    int kd = 0;
+                    const bool k = keyFor (r, -1, mainLatSoFar, kp, kg, kd);
+                    r.insert->process (lr, 2, n, k ? kp : nullptr, 2, kg, kd);
+                    mainLatSoFar += r.insert->getLatency();
+                }
             const int d = (int) (plan->main.delayMs * 0.001 * sampleRate);
             mainOut.set (plan->main.out);
             float pl = 0, pr = 0;
             for (int i = 0; i < n; ++i)
             {
-                if (d > 0) { mainL[i] = mainDelay[0].run (mainL[i], d); mainR[i] = mainDelay[1].run (mainR[i], d); }
+                mainL[i] = mainDelay[0].run (mainL[i], d);
+                mainR[i] = mainDelay[1].run (mainR[i], d);
                 const float g = mainOut.next (k);
                 mainL[i] *= g;
                 mainR[i] *= g;
@@ -849,8 +862,9 @@ bool Mixer::keyedAfter (const MixPlan* plan, int src, int dst) noexcept
 
 /** The sidechain key for insert `r` on strip `dst` (channel c, kNumChannels + bus, -1 Main LR):
     the source strip's signal after its rack this block, if the source has already run. */
-bool Mixer::keyFor (const InsertRef& r, int dst, const float* (&ptr)[2], float& gain) const noexcept
+bool Mixer::keyFor (const InsertRef& r, int dst, int dstLat, const float* (&ptr)[2], float& gain, int& keyDelay) const noexcept
 {
+    keyDelay = 0;
     const int src = r.keyStrip;
     const auto* plan = block.plan;
     if (src < 0 || src >= kNumStrips || plan == nullptr || ! plan->isKey[(size_t) src]) return false;
@@ -864,6 +878,9 @@ bool Mixer::keyFor (const InsertRef& r, int dst, const float* (&ptr)[2], float& 
     ptr[0] = keyBuf.getReadPointer (src * 2);
     ptr[1] = keyBuf.getReadPointer (src * 2 + 1);
     gain = ! r.keyPost ? 1.0f : src < kNumChannels ? plan->channels[(size_t) src].post : plan->buses[(size_t) (src - kNumChannels)].out;
+    // the key leaves its source after the source's plugins; delay it to meet the audio at this plugin
+    const int keyLat = src < kNumChannels ? block.chanLat[src] : blockOutLat[(size_t) (src - kNumChannels)];
+    keyDelay = juce::jmax (0, dstLat - keyLat);
     return true;
 }
 
@@ -933,17 +950,22 @@ void Mixer::processBusStrip (int b) noexcept
     const auto& bp = plan->buses[(size_t) b];
     float* lr[2] = { busBuf.getWritePointer (b * 2), busBuf.getWritePointer (b * 2 + 1) };
     // channel part delayed to line up with other buses feeding this one, then add those
-    if (const int cd = block.inLat[b] - block.maxLat; cd > 0)
-        for (int side = 0; side < 2; ++side)
-            for (int i = 0; i < n; ++i) lr[side][i] = st.chanPdc[(size_t) side].run (lr[side][i], cd);
+    for (int side = 0; side < 2; ++side) st.chanPdc[(size_t) side].process (lr[side], n, block.inLat[b] - block.maxLat);
     for (int side = 0; side < 2; ++side)
         juce::FloatVectorOperations::add (lr[side], busFeed.getReadPointer (b * 2 + side), n);
     const int d = (int) (bp.delayMs * 0.001 * sampleRate);
-    if (d > 0)
-        for (int side = 0; side < 2; ++side)
-            for (int i = 0; i < n; ++i) lr[side][i] = st.delay[(size_t) side].run (lr[side][i], d);
+    for (int side = 0; side < 2; ++side) st.delay[(size_t) side].process (lr[side], n, d);
+    int busLatSoFar = block.inLat[b];
     for (auto& r : bp.inserts)
-        if (r.insert) { const float* kp[2] {}; float kg = 1; const bool k = keyFor (r, kNumChannels + b, kp, kg); r.insert->process (lr, 2, n, k ? kp : nullptr, 2, kg); }
+        if (r.insert)
+        {
+            const float* kp[2] {};
+            float kg = 1;
+            int kd = 0;
+            const bool k = keyFor (r, kNumChannels + b, busLatSoFar, kp, kg, kd);
+            r.insert->process (lr, 2, n, k ? kp : nullptr, 2, kg, kd);
+            busLatSoFar += r.insert->getLatency();
+        }
     if (plan->isKey[(size_t) (kNumChannels + b)]) // its signal after the rack keys a plugin elsewhere
         for (int side = 0; side < 2; ++side) juce::FloatVectorOperations::copy (keyBuf.getWritePointer ((kNumChannels + b) * 2 + side), lr[side], n);
 }
@@ -1018,11 +1040,8 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
         float smpR = srcR * cp.gain;
         if (tapIn[0]) tapIn[0][i] = smp; // INPUT tap: gain only
         if (tapIn[1]) tapIn[1][i] = smpR;
-        if (delaySamples > 0)
-        {
-            smp = st.delay[0].run (smp, delaySamples);
-            if (stereo) smpR = st.delay[1].run (smpR, delaySamples);
-        }
+        smp = st.delay[0].run (smp, delaySamples);
+        if (stereo) smpR = st.delay[1].run (smpR, delaySamples);
         xs[0][i] = smp;
         if (stereo) xs[1][i] = smpR;
     }
@@ -1041,17 +1060,16 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
         {
             const float* kp[2] {};
             float kg = 1;
-            const bool k = keyFor (r, c, kp, kg);
-            r.insert->process (xs, nch, n, k ? kp : nullptr, 2, kg);
+            int kd = 0;
+            const bool k = keyFor (r, c, latSoFar, kp, kg, kd);
+            r.insert->process (xs, nch, n, k ? kp : nullptr, 2, kg, kd);
             latSoFar += r.insert->getLatency();
         }
     }
     if (plan->isKey[(size_t) c]) // its signal after the rack keys a plugin elsewhere (sidechain)
         for (int sd = 0; sd < 2; ++sd) juce::FloatVectorOperations::copy (keyBuf.getWritePointer (c * 2 + sd), xs[stereo ? sd : 0], n);
     const int comp = maxLat - chanLat[c];
-    if (comp > 0)
-        for (int sd = 0; sd < nch; ++sd)
-            for (int i = 0; i < n; ++i) xs[sd][i] = st.pdc[(size_t) sd].run (xs[sd][i], comp);
+    for (int sd = 0; sd < nch; ++sd) st.pdc[(size_t) sd].process (xs[sd], n, comp);
     // earlier taps get the rest of the delay, so every tap stays in time with everything else
     for (int slot = 0; slot < kMaxInserts; ++slot)
     {

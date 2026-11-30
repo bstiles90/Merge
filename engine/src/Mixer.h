@@ -143,7 +143,14 @@ private:
     {
         std::vector<float> buf;
         int pos = 0;
-        void prepare (int maxSamples) { buf.assign ((size_t) juce::jmax (1, maxSamples), 0.0f); pos = 0; }
+        // a change of delay crossfades from the old delay to the new one over fadeLen samples
+        // (10 ms) instead of jumping: a plugin's latency switched on or off doesn't click
+        int lastD = -1, fromD = 0, fadeLeft = 0, fadeLen = 480;
+        void prepare (int maxSamples, int fade = 480)
+        {
+            buf.assign ((size_t) juce::jmax (1, maxSamples), 0.0f);
+            pos = 0; lastD = -1; fromD = 0; fadeLeft = 0; fadeLen = juce::jmax (1, fade);
+        }
         // multi-tap use: push one sample, read it back at several delays, then advance
         void push (float x) noexcept { buf[(size_t) pos] = x; }
         float at (int d) const noexcept
@@ -154,14 +161,46 @@ private:
             return buf[(size_t) r];
         }
         void advance() noexcept { if (++pos >= (int) buf.size()) pos = 0; }
+        void retarget (int d) noexcept
+        {
+            if (d == lastD) return;
+            if (lastD >= 0) { fromD = lastD; fadeLeft = fadeLen; }
+            lastD = d;
+        }
         float run (float x, int d) noexcept
         {
-            const int n = (int) buf.size();
+            d = juce::jlimit (0, (int) buf.size() - 1, d);
+            retarget (d);
             buf[(size_t) pos] = x;
-            int r = pos - juce::jlimit (0, n - 1, d);
-            if (r < 0) r += n;
-            if (++pos >= n) pos = 0;
-            return buf[(size_t) r];
+            float y = at (d);
+            if (fadeLeft > 0)
+            {
+                const float w = (float) fadeLeft / (float) fadeLen;
+                y = at (fromD) * w + y * (1.0f - w);
+                --fadeLeft;
+            }
+            advance();
+            return y;
+        }
+        /** A block in place. Always keeps the history, so a delay that is switched on later
+            starts from real audio; with no delay and no fade it only stores the input. */
+        void process (float* x, int n, int d) noexcept
+        {
+            d = juce::jlimit (0, (int) buf.size() - 1, d);
+            retarget (d);
+            if (d == 0 && fadeLeft == 0)
+            {
+                const int len = (int) buf.size();
+                for (int i = 0; i < n;)
+                {
+                    const int chunk = juce::jmin (n - i, len - pos);
+                    std::copy (x + i, x + i + chunk, buf.begin() + pos);
+                    i += chunk;
+                    pos = (pos + chunk) % len;
+                }
+                return;
+            }
+            for (int i = 0; i < n; ++i) x[i] = run (x[i], d);
         }
     };
     struct ChannelState
@@ -236,7 +275,10 @@ private:
     // sidechain: each key source's signal after its rack, this block; bus processing levels
     juce::AudioBuffer<float> keyBuf;
     std::array<int, kNumBuses> busLevel {};
-    bool keyFor (const InsertRef& r, int dst, const float* (&ptr)[2], float& gain) const noexcept;
+    /** dstLat = the delay the audio has reached at this plugin; keyDelay = how much later the key
+        must arrive to line up with it (0 when the key's own path is as slow or slower). */
+    bool keyFor (const InsertRef& r, int dst, int dstLat, const float* (&ptr)[2], float& gain, int& keyDelay) const noexcept;
+    std::array<int, kNumBuses> blockOutLat {};
     static bool keyedAfter (const MixPlan* plan, int src, int dst) noexcept;
     /** Phase 1 of a block, one channel: source / playback, gain, delay, plugin rack, delay
         compensation, send taps. Touches only that channel's state: safe on any thread. */

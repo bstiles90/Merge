@@ -25,7 +25,7 @@ public:
     /** Audio thread: process the strip's channels in place. `key` (keyChannels, times keyGain)
         feeds the plugin's sidechain input when it is switched on (null: silence). */
     void process (float* const* chans, int numChans, int numSamples,
-                  const float* const* key = nullptr, int keyChannels = 0, float keyGain = 1.0f) noexcept;
+                  const float* const* key = nullptr, int keyChannels = 0, float keyGain = 1.0f, int keyDelay = 0) noexcept;
 
     /** The plugin has a sidechain (aux) input. */
     bool hasSidechainInput() const noexcept { return sidechainCapable; }
@@ -73,7 +73,9 @@ private:
     juce::AudioBuffer<float> bypassDelay; // keeps latency constant when bypassed (PDC stays valid)
     int bypassPos = 0;
     juce::AudioBuffer<float> dryBuf; // this block's dry signal, delayed by the plugin's latency
-    float wetGain = 1.0f;            // 1 = the plugin's output, 0 = dry; ramps on bypass changes
+    float wetGain = 1.0f;
+    juce::AudioBuffer<float> keyLine; // sidechain key delayed to line up with the audio (up to 1 s)
+    int keyPos = 0;            // 1 = the plugin's output, 0 = dry; ramps on bypass changes
     juce::MidiBuffer midi;
     std::atomic<int> latency { 0 };
 };
