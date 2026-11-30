@@ -295,7 +295,10 @@ void Engine::soakSecond (double avg, double peak, int blocks, int late, int xrun
     soak.addSample (s, loadHist);
     // timestamped warnings and errors: once per episode, not once a second
     if (late > 0) soak.addEvent ("warning", "late", juce::String (late) + " audio block(s) over their time budget (peak load " + juce::String (juce::roundToInt (peak * 100)) + "%)");
-    if (xruns > 0) soak.addEvent ("error", "xrun", juce::String (xruns) + " dropout(s) reported by the audio device");
+    if (xruns > 0)
+        soak.addEvent ("error", "xrun", juce::String (xruns) + " dropout(s) reported by the audio device"
+                                            + (late == 0 && peak < 1.0 ? " while Merge's own processing was within its time (peak " + juce::String (juce::roundToInt (peak * 100)) + "%): the device or system, not the mix"
+                                                                       : juce::String (" with Merge over its time budget")));
     if (disk > 0) soak.addEvent ("warning", "disk", juce::String (disk) + " playback read(s) missed (disk too slow)");
     if (noAudio != soakWasNoAudio) soak.addEvent (noAudio ? "error" : "info", noAudio ? "no-audio" : "audio-back", noAudio ? "The audio device stopped asking for audio" : "The audio device is delivering audio again");
     if ((stuckMs > 0) != soakWasStuck)
@@ -314,8 +317,14 @@ void Engine::handleSoakMessage (int clientId, const juce::String& type, const ju
         soakWasNoAudio = soakWasStuck = soakWasRecOverrun = soakPdcOver = false;
         soak.start (soakParent(), systemReport(), msg["name"].toString());
         if (auto* d = devices.getCurrentAudioDevice())
+        {
             soak.addEvent ("info", "device", d->getTypeName() + " / " + d->getName() + " at " + juce::String ((int) d->getCurrentSampleRate()) + " Hz, "
                                                 + juce::String (d->getCurrentBufferSizeSamples()) + " samples, " + juce::String (mix.getThreads()) + " mixer thread(s)");
+            const auto setup = devices.getAudioDeviceSetup();
+            if (setup.inputDeviceName.isNotEmpty() && setup.outputDeviceName.isNotEmpty() && setup.inputDeviceName != setup.outputDeviceName)
+                soak.addEvent ("warning", "device-mix", "Input (" + setup.inputDeviceName + ") and output (" + setup.outputDeviceName
+                                                         + ") are different devices: their clocks drift apart, which causes dropouts. For a playback test set the input to None, or use one interface for both.");
+        }
     }
     else if (type == "soak.stop") soak.stop();
     else if (type == "soak.event") soak.addEvent ("info", "note", msg["text"].toString()); // the engineer's own note
@@ -670,11 +679,13 @@ void Engine::applyPlan (juce::var planJson)
     auto resolve = [this] (const juce::String& id) { return plugins.find (id); };
     auto plan = parsePlan (planJson, sr, resolve, nullptr);
     // playback clips: open their files here (message thread); the audio thread only reads buffered data
+    prerollClips.clear();
     for (auto& c : plan->channels)
         for (auto& clip : c.clips)
         {
             clip.src = multitrack.open (clip.file);
             if (clip.src == nullptr) std::cout << "[playback] can't read " << clip.file << std::endl;
+            else prerollClips.push_back ({ clip.src, clip.start, clip.offset, clip.duration });
         }
     mix.setPlan (std::move (plan));
 }
@@ -811,7 +822,40 @@ void Engine::handleTransport (int clientId, const juce::var& msg)
     const auto loop = msg["loop"];
     if (loop.isObject())
         mix.setLoop ((bool) loop["on"], (juce::int64) std::llround ((double) loop["start"] * sr), (juce::int64) std::llround ((double) loop["end"] * sr));
+    // starting playback: wait (briefly) until every clip under the playhead has its first audio
+    // read from disk, so the first second doesn't play gaps
+    if (run && ! mix.isTransportRunning() && ! recordOn)
+        prerollFrom (seek >= 0 ? seek : mix.transportPosition());
     mix.setTransport (run, seek);
+}
+
+void Engine::prerollFrom (juce::int64 sample)
+{
+    const double sr = mix.getSampleRate();
+    if (sr <= 0 || prerollClips.empty()) return;
+    const double t = (double) sample / sr;
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    juce::AudioBuffer<float> tmp (2, 8192);
+    int primed = 0, late = 0;
+    for (const auto& c : prerollClips)
+    {
+        // clips playing at the playhead or starting in the next 2 s
+        if (c.src == nullptr || c.src->reader == nullptr || c.start > t + 2.0 || c.start + c.duration <= t) continue;
+        const double into = juce::jmax (0.0, t - c.start) + c.offset;
+        const auto pos = (juce::int64) (into * c.src->sampleRate);
+        auto* buffered = dynamic_cast<juce::BufferingAudioReader*> (c.src->reader.get());
+        const double left = 1500.0 - (juce::Time::getMillisecondCounterHiRes() - t0); // at most 1.5 s in all
+        if (buffered != nullptr) buffered->setReadTimeout (juce::jmax (0, (int) left));
+        float* d[2] = { tmp.getWritePointer (0), tmp.getWritePointer (1) };
+        const bool ok = c.src->reader->read (d, juce::jlimit (1, 2, c.src->numChannels), pos, tmp.getNumSamples());
+        if (buffered != nullptr) buffered->setReadTimeout (0);
+        ok ? ++primed : ++late;
+    }
+    const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+    if (primed + late > 0)
+        std::cout << "[playback] pre-roll: " << primed << " clip(s) ready in " << juce::roundToInt (ms) << " ms"
+                  << (late ? ", " + juce::String (late) + " not ready in time" : juce::String()) << std::endl;
+    if (late > 0) soak.addEvent ("warning", "disk", juce::String (late) + " clip(s) not read from disk in time when playback started");
 }
 
 void Engine::finishRecording (int clientId)

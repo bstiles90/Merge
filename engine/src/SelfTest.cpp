@@ -1229,6 +1229,36 @@ void testShowFiles()
     dir.deleteRecursively();
 }
 
+/** Pressing play reads each clip's first audio from disk before the transport rolls (pre-roll). */
+void testPreroll()
+{
+    std::cout << "Playback pre-roll" << std::endl;
+    const auto dir = juce::File::createTempFile ("merge-preroll");
+    dir.createDirectory();
+    const auto wav = writeTestWav (dir.getChildFile ("stem.wav"), kSr, 2.0, 0.5f);
+    std::stringstream captured;
+    {
+        auto e = std::make_unique<Engine>();
+        e->mixer().prepare (kSr, kBlock, 0, 4);
+        auto plan = tonePlan (0);
+        auto* c1 = plan["channels"][0].getDynamicObject();
+        c1->setProperty ("playback", true);
+        c1->setProperty ("src", juce::JSON::parse (R"({"kind":"none"})"));
+        c1->setProperty ("clips", juce::JSON::parse ("[{\"file\":" + juce::JSON::toString (wav.getFullPathName()) + ",\"start\":0,\"offset\":0,\"duration\":2}]"));
+        auto* pm = new juce::DynamicObject();
+        pm->setProperty ("type", "plan");
+        pm->setProperty ("plan", plan);
+        e->handleMessage (0, juce::JSON::toString (juce::var (pm)));
+        auto* old = std::cout.rdbuf (captured.rdbuf());
+        e->handleMessage (0, R"({"type":"transport","playing":true,"seek":0.5})");
+        std::cout.rdbuf (old);
+        check (e->mixer().isTransportRunning(), "playback starts after the pre-roll");
+    }
+    const auto text = juce::String (captured.str());
+    check (text.contains ("pre-roll: 1 clip(s) ready"), "pressing play reads each clip's first audio before rolling", text.fromFirstOccurrenceOf ("[playback]", true, false).upToFirstOccurrenceOf ("\n", false, false));
+    dir.deleteRecursively();
+}
+
 /** OSC: a message from Companion / TouchOSC reaches the console with its arguments. */
 void testOsc()
 {
@@ -1465,6 +1495,7 @@ int runSelfTest (const juce::StringArray& args)
     testCriticalPath();
     testShowFiles();
     testOsc();
+    testPreroll();
     testSoakReport();
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURE(S)") << std::endl;
     return failures;

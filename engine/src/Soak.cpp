@@ -68,10 +68,12 @@ juce::File activeMarker (const juce::File& parent) { return parent.getChildFile 
 double SoakRecorder::processMemoryMB()
 {
    #if JUCE_MAC
-    mach_task_basic_info_data_t info {};
-    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
-    if (task_info (mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t) &info, &count) == KERN_SUCCESS)
-        return (double) info.resident_size / (1024.0 * 1024.0);
+    // the memory footprint (what Activity Monitor shows): unlike resident size it includes pages
+    // macOS has compressed, so it doesn't fall when the system squeezes memory - a leak shows
+    task_vm_info_data_t vm {};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info (mach_task_self(), TASK_VM_INFO, (task_info_t) &vm, &count) == KERN_SUCCESS)
+        return (double) vm.phys_footprint / (1024.0 * 1024.0);
     return -1;
    #elif JUCE_WINDOWS
     PROCESS_MEMORY_COUNTERS pmc {};
@@ -254,7 +256,7 @@ juce::var SoakRecorder::report (const juce::File& dir, int points)
 
     // totals
     double loadSum = 0, peak = 0, pathMax = 0, pathSum = 0, memMax = 0;
-    juce::int64 blocks = 0, late = 0, xruns = 0, disk = 0;
+    juce::int64 blocks = 0, late = 0, xruns = 0, xrunsMergeOk = 0, disk = 0;
     int noAudio = 0, stuckEpisodes = 0, stuckMax = 0, recOverrun = 0, gaps = 0, playingSec = 0, recordingSec = 0;
     double gapSeconds = 0;
     bool wasStuck = false;
@@ -269,6 +271,7 @@ juce::var SoakRecorder::report (const juce::File& dir, int points)
         if (r.mem > 0) memMax = std::max (memMax, r.mem);
         late += r.late;
         xruns += r.xruns;
+        if (r.late == 0 && r.peak < 1.0) xrunsMergeOk += r.xruns; // the device dropped out while the mix was in time
         disk += r.disk;
         noAudio += r.noAudio ? 1 : 0;
         if (r.stuck > 0 && ! wasStuck) ++stuckEpisodes;
@@ -337,7 +340,8 @@ juce::var SoakRecorder::report (const juce::File& dir, int points)
     };
     const bool enough = duration >= 1800;
     check ("Audio dropouts", xruns == 0 && noAudio == 0 && stuckEpisodes == 0,
-           juce::String (xruns) + " device xruns, " + juce::String (noAudio) + " s without audio, " + juce::String (stuckEpisodes) + " stuck",
+           juce::String (xruns) + " device xruns" + (xruns > 0 ? " (" + juce::String (xrunsMergeOk) + " while Merge's processing was within its time)" : juce::String())
+               + ", " + juce::String (noAudio) + " s without audio, " + juce::String (stuckEpisodes) + " stuck",
            "none");
     check ("Deadline misses", late == 0, juce::String (late) + " late blocks", "no audio block over its time budget");
     check ("DSP load (99th percentile)", p99.isVoid() ? juce::var() : juce::var ((double) p99 < 0.85),
@@ -362,7 +366,7 @@ juce::var SoakRecorder::report (const juce::File& dir, int points)
         { "duration", duration }, { "samples", (int) rows.size() }, { "playingSeconds", playingSec }, { "recordingSeconds", recordingSec },
         { "dsp", o ({ { "avg", blocks ? r3 (loadSum / (double) blocks) : 0.0 }, { "peak", r3 (peak) }, { "p50", pct (0.5) }, { "p95", pct (0.95) },
                       { "p99", p99 }, { "p999", pct (0.999) }, { "blocks", (double) blocks }, { "hist", histVar }, { "histWidth", LoadHistogram::kWidth } }) },
-        { "late", (double) late }, { "xruns", (double) xruns }, { "disk", (double) disk }, { "noAudioSeconds", noAudio },
+        { "late", (double) late }, { "xruns", (double) xruns }, { "xrunsMergeOk", (double) xrunsMergeOk }, { "disk", (double) disk }, { "noAudioSeconds", noAudio },
         { "stuckEpisodes", stuckEpisodes }, { "stuckMaxMs", stuckMax },
         { "memory", o ({ { "start", r3 (medianOf (first)) }, { "end", r3 (medianOf (last)) }, { "max", r3 (memMax) }, { "growthPerHour", r3 (slope) } }) },
         { "criticalPath", o ({ { "avg", rows.empty() ? 0.0 : r3 (pathSum / (double) rows.size()) }, { "max", r3 (pathMax) } }) },

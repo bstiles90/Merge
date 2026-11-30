@@ -152,6 +152,15 @@ private:
     juce::File soakParent() const;
     void soakSecond (double avg, double peak, int blocks, int late, int xruns, int disk, bool noAudio, int stuckMs, double pathShare, bool playing);
     void handleSoakMessage (int clientId, const juce::String& type, const juce::var& msg);
+    /** Playback clips of the current plan (their files stay open while the plan uses them), so
+        starting playback can wait for each file's first audio to be read from disk (pre-roll). */
+    struct PrerollClip
+    {
+        std::shared_ptr<PlaybackFile> src;
+        double start = 0, offset = 0, duration = 0;
+    };
+    std::vector<PrerollClip> prerollClips;
+    void prerollFrom (juce::int64 sample);
     bool soakWasNoAudio = false, soakWasStuck = false, soakWasRecOverrun = false, soakPdcOver = false, quitting = false;
     /** Apply the saved OSC setting; returns the status for the console. */
     juce::var applyOsc();
