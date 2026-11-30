@@ -168,7 +168,15 @@ function handle(l: Live, ev: SurfaceEvent) {
     default:
       break;
   }
-  if (s.locked) return; // console lock: the surface moves nothing
+  // console lock: the surface moves nothing. Touch still counts (so a motor never fights the hand),
+  // and a fader pushed while locked goes back to the console's value once it's let go.
+  if (s.locked && ev.kind !== 'touch') {
+    if (ev.kind === 'fader') {
+      l.sent.delete(ev.strip === 8 ? 'master' : `fader${ev.strip}`);
+      scheduleRefresh();
+    }
+    return;
+  }
   switch (ev.kind) {
     case 'fader': {
       const db = faderValueToDb(ev.value);
