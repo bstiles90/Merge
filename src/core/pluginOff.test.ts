@@ -39,3 +39,22 @@ describe('switching a crashed plugin off', () => {
     expect(crashNotice({ kind: 'render', slotId: 'ins_a', name: 'Weiss Deess' }, 'Lead Vocal')).toMatch(/Weiss Deess on Lead Vocal/);
   });
 });
+
+describe('a crashing plugin is switched off everywhere', () => {
+  it('turns off every copy of the plugin that crashed, and nothing else', async () => {
+    const { setPluginOffEverywhere } = await import('./pluginOff');
+    const { defaultState } = await import('./defaults');
+    const d = defaultState();
+    const ins = (id: string, pluginId: string) => ({ id, pluginId, bypass: false, params: {} });
+    const s = {
+      ...d,
+      channels: d.channels.map((c, i) => (i === 0 ? { ...c, name: 'Kick', inserts: [ins('a', 'au:proq4'), ins('b', 'au:other')] } : c)),
+      buses: d.buses.map((b, i) => (i === 0 ? { ...b, name: 'Kick Bus', inserts: [ins('c', 'au:proq4')] } : b)),
+    };
+    const r = setPluginOffEverywhere(s, 'c');
+    expect(r.count).toBe(2);
+    expect(r.strips).toEqual(['Kick', 'Kick Bus']);
+    expect(r.state.channels[0].inserts.map((i) => !!i.offline)).toEqual([true, false]);
+    expect(r.state.buses[0].inserts[0].offline).toBe(true);
+  });
+});

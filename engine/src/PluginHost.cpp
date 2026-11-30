@@ -88,25 +88,31 @@ bool HostedInsert::applyLayout (bool withSidechain)
         for (int b = 1; b < instance->getBusCount (false); ++b) l.outputBuses.add (juce::AudioChannelSet::disabled());
         return instance->setBusesLayout (l);
     };
-    // main bus only: plugins that let the host remove buses (many Audio Units) drop their sidechain
-    // input altogether. Some (FabFilter Pro-Q 4 AU) read a sidechain input that is only switched
-    // off and crash, because the host gives a switched-off input no buffer.
-    auto tryMainOnly = [this] (const juce::AudioChannelSet& main) {
-        juce::AudioProcessor::BusesLayout l;
-        l.inputBuses.add (main);
-        l.outputBuses.add (main);
-        return instance->setBusesLayout (l);
-    };
     bool ok = false, sideOn = false;
-    for (const auto& main : stripChannels == 1 ? std::vector<juce::AudioChannelSet> { juce::AudioChannelSet::mono(), juce::AudioChannelSet::stereo() }
-                                               : std::vector<juce::AudioChannelSet> { juce::AudioChannelSet::stereo() })
+    if (withSidechain && sidechainCapable)
     {
-        if (withSidechain && sidechainCapable)
+        for (const auto& main : stripChannels == 1 ? std::vector<juce::AudioChannelSet> { juce::AudioChannelSet::mono(), juce::AudioChannelSet::stereo() }
+                                                   : std::vector<juce::AudioChannelSet> { juce::AudioChannelSet::stereo() })
+        {
             for (const auto& side : { juce::AudioChannelSet::stereo(), juce::AudioChannelSet::mono() })
                 if (tryLayout (main, side)) { ok = sideOn = true; break; }
-        if (! ok) ok = tryMainOnly (main);
-        if (! ok) ok = tryLayout (main, juce::AudioChannelSet::disabled());
-        if (ok) break;
+            if (ok) break;
+        }
+    }
+    if (! ok)
+    {
+        // no sidechain key: exactly the set-up every plugin had before sidechain support (proven
+        // with the full show): other buses off where the plugin allows, then the strip's width
+        instance->disableNonMainBuses();
+        auto tryMain = [this] (const juce::AudioChannelSet& set) {
+            juce::AudioProcessor::BusesLayout l;
+            l.inputBuses.add (set);
+            l.outputBuses.add (set);
+            return instance->setBusesLayout (l);
+        };
+        if (! (stripChannels == 1 && tryMain (juce::AudioChannelSet::mono())))
+            tryMain (juce::AudioChannelSet::stereo());
+        ok = true;
     }
     if (! ok) instance->disableNonMainBuses();
     sidechainOn = sideOn;
@@ -193,7 +199,16 @@ void HostedInsert::process (float* const* chans, int numChans, int n, const floa
         return;
     }
 
-    for (int c = 0; c < mainChannels; ++c)
+    // never hand the plugin fewer channels than its layout has (it would write through a bad pointer)
+    if (juce::jmax (instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels()) > juce::jmin (pluginChannels, scratch.getNumChannels()))
+    {
+        useDry();
+        wetGain = 0.0f;
+        return;
+    }
+    // every input channel gets the strip's audio (as before sidechain support); a sidechain input
+    // with a key chosen is filled from the key just below
+    for (int c = 0; c < pluginChannels; ++c)
         scratch.copyFrom (c, 0, chans[juce::jmin (c, numChans - 1)], n);
     // the sidechain input follows the main input in the buffer: the key, or silence
     for (int c = 0; c < sidechainChannels; ++c)
@@ -224,7 +239,6 @@ void HostedInsert::process (float* const* chans, int numChans, int n, const floa
             juce::FloatVectorOperations::clear (dst, n);
     }
     if (sidechainChannels > 0 && keyLine.getNumSamples() > 1) keyPos = (keyPos + n) % keyLine.getNumSamples();
-    for (int c = mainChannels + sidechainChannels; c < pluginChannels; ++c) scratch.clear (c, 0, n);
     juce::AudioBuffer<float> view (scratch.getArrayOfWritePointers(), pluginChannels, n);
     midi.clear();
     {

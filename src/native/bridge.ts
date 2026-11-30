@@ -13,7 +13,7 @@ import { getPlugin } from '../core/plugins';
 import { oscCalls } from '../control/osc';
 import type { SoakReport } from '../core/soakReport';
 import { importLogic } from '../core/logicImport';
-import { crashNotice, setSlotOffline, type CrashedPlugin } from '../core/pluginOff';
+import { crashNotice, setPluginOffEverywhere, type CrashedPlugin } from '../core/pluginOff';
 import { loadPresets, setPresetStorage } from '../core/stripPresets';
 import { attachNative, nativeDevices, nativeNetStatus, receiveMidi, receiveSurfaceSettings, setSurfaceSaver } from '../control/surface/io';
 import { takesToClips, type AudioFileInfo } from '../core/multitrack';
@@ -389,10 +389,18 @@ function mapFormat(f: string): PluginFormat {
 function withCrashedPluginOff<S extends ConsoleState>(show: S): S {
   const p = useNative.getState().crashedPlugin;
   if (!p) return show;
-  const { state, strip } = setSlotOffline(show, p.slotId, true);
-  if (strip === null) return show;
-  uiLog(`switched off ${p.name} on ${strip}: it crashed Merge last time`);
-  useNative.setState({ crashedPlugin: undefined, crashed: false, notice: crashNotice(p, strip) });
+  // every copy of that plugin, not just the one that crashed: the others would crash Merge next
+  const { state, strips, count } = setPluginOffEverywhere(show, p.slotId);
+  if (!count) return show;
+  uiLog(`switched off ${count} × ${p.name} (${strips.join(', ')}): it crashed Merge last time`);
+  useNative.setState({
+    crashedPlugin: undefined,
+    crashed: false,
+    notice:
+      count > 1
+        ? `${p.name} crashed Merge ${p.kind === 'load' ? 'while it was loading' : 'while it was processing audio'}, so all ${count} copies are switched off (${strips.join(', ')}); their settings are kept. Turn them back on from each rack menu when you want to try again.`
+        : crashNotice(p, strips[0]),
+  });
   return state;
 }
 
@@ -436,8 +444,10 @@ function onMessage(m: any) {
         uiLog(`plugin list: ${(m.list as any[]).length} plugins stored in ${Math.round(performance.now() - tp)} ms`);
         requestAnimationFrame(() => uiLog(`plugin list on screen ${Math.round(performance.now() - tp)} ms after it arrived`));
       }
-      pluginsKnown = true;
-      reportMissingPlugins();
+      if ((m.list as any[]).length) {
+        pluginsKnown = true;
+        reportMissingPlugins();
+      }
       break;
     }
     case 'plugins.scan':
@@ -851,7 +861,10 @@ function afterShowOpened() {
   reportMissingPlugins();
 }
 function reportMissingPlugins() {
-  if (missingReported || !pluginsKnown) return;
+  if (!pluginsKnown) return;
+  // the engine sends its list more than once (empty before its saved scan is read): judge only a
+  // real list, and judge again when it changes, so a banner that was wrong clears itself
+  if (missingReported && !useNative.getState().missingPlugins) return;
   missingReported = true;
   const list = missingPlugins(useConsole.getState(), (id) => !!getPlugin(id));
   useNative.setState({ missingPlugins: list.length ? describeMissing(list) : undefined });
