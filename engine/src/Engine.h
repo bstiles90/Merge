@@ -90,6 +90,9 @@ private:
 public:
     /** Write `text` to `f` through a temporary file, so a crash mid-write never leaves half a show. */
     static bool writeAtomically (const juce::File& f, const juce::String& text);
+    /** Look for missing audio files by name under `dirs` (down to `depth` folders).
+        Returns { moved: { oldPath: newPath }, missing: [oldPath...] }. */
+    static juce::var findMedia (const juce::StringArray& files, const juce::Array<juce::File>& dirs, int depth);
     /** Keep a backup of `text` in `dir` (named after the show and the time) and delete backups older
         than `keepDays`. Returns the backup file. */
     static juce::File writeBackup (const juce::File& dir, const juce::String& showName, const juce::String& text, int keepDays = 7);

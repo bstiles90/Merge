@@ -461,6 +461,33 @@ void testVirtualSoundcheck()
     check (firstSound (l) == (int) (0.25 * kSr) && near (l[(size_t) (1.0 * kSr)], centre, 0.002) && std::abs (l[(size_t) (1.3 * kSr)]) < 1e-3f,
            "a 24 kHz file plays at the right time and length on a 48 kHz engine", juce::String (firstSound (l)));
 
+    // a 44.1 kHz file of a 5 kHz sine on a 48 kHz engine: how close to the ideal sine does it play?
+    {
+        const double fileSr = 44100, f0 = 5000;
+        const auto wavFile = dir.getChildFile ("sine441.wav");
+        wavFile.deleteFile();
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> os = std::make_unique<juce::FileOutputStream> (wavFile);
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), fileSr, 1, 32, {}, 0));
+            if (w) os.release();
+            juce::AudioBuffer<float> b (1, (int) fileSr);
+            for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (0, i, 0.5f * (float) std::sin (2 * juce::MathConstants<double>::pi * f0 * i / fileSr));
+            if (w) w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        play (wavFile, 1, 0.0);
+        l = renderMainL (m, (int) (0.8 * kSr / kBlock));
+        double err = 0, sig = 0;
+        for (int i = (int) (0.2 * kSr); i < (int) (0.7 * kSr); ++i)
+        {
+            const double ideal = centre * std::sin (2 * juce::MathConstants<double>::pi * f0 * i / kSr);
+            err += (l[(size_t) i] - ideal) * (l[(size_t) i] - ideal);
+            sig += ideal * ideal;
+        }
+        const double db = 10 * std::log10 (err / juce::jmax (1e-20, sig));
+        check (db < -70, "a 44.1 kHz file plays cleanly on a 48 kHz engine (resampling error)", juce::String (db, 1) + " dB");
+    }
+
     // recording: channel 1 plays a tone (source, before gain), recorded to its own file
     {
         auto plan = tonePlan (1);
@@ -1177,6 +1204,15 @@ void testShowFiles()
     const auto fresh = Engine::writeBackup (backups, "Sunday / Service", "{\"v\":3}");
     check (fresh.existsAsFile() && ! old.existsAsFile() && fresh.getFileName().startsWith ("Sunday") && fresh.loadFileAsString() == "{\"v\":3}",
            "a backup is named after the show and the time, and week-old ones are removed", fresh.getFileName());
+
+    // a show moved to another drive: its audio found by name next to it
+    const auto moved = dir.getChildFile ("Moved Show");
+    moved.getChildFile ("Audio").createDirectory();
+    moved.getChildFile ("Audio/Kick.wav").replaceWithText ("x");
+    const auto r = Engine::findMedia ({ "/Volumes/Old Drive/Show/Audio/Kick.wav", "/Volumes/Old Drive/Show/Audio/Snare.wav" }, { moved }, 3);
+    check (r["moved"]["/Volumes/Old Drive/Show/Audio/Kick.wav"].toString() == moved.getChildFile ("Audio/Kick.wav").getFullPathName()
+               && r["missing"].size() == 1 && r["missing"][0].toString().endsWith ("Snare.wav"),
+           "missing audio is found by name next to the show, and what isn't is listed", juce::JSON::toString (r, true));
     dir.deleteRecursively();
 }
 

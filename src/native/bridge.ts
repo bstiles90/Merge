@@ -8,6 +8,8 @@ import { buildMixPlan } from '../core/plan';
 import { setNativePlugins, type PluginFormat } from '../core/plugins';
 import { parseShow, serializeShow, stateOnly, useConsole } from '../core/store';
 import { withoutHistory } from '../core/history';
+import { clipFiles, describeMissing, missingPlugins, relinkClips } from '../core/portable';
+import { getPlugin } from '../core/plugins';
 import { importLogic } from '../core/logicImport';
 import { crashNotice, setSlotOffline, type CrashedPlugin } from '../core/pluginOff';
 import { loadPresets, setPresetStorage } from '../core/stripPresets';
@@ -123,6 +125,10 @@ interface NativeState {
   crashed?: boolean;
   /** the plugin blamed for that crash, until it's found in the show and switched off */
   crashedPlugin?: CrashedPlugin;
+  /** audio files the open show plays that couldn't be found (old paths) */
+  missingMedia?: string[];
+  /** plugins in the open show that this computer doesn't have, e.g. "Pro-Q 3 (Kick, Snare)" */
+  missingPlugins?: string;
   /** timed show backups on disk, newest first (asked for by the restore menu) */
   backups?: { file: string; time: number; size: number }[];
   /** a plugin stalled a mixer worker: offer to switch it off */
@@ -423,6 +429,8 @@ function onMessage(m: any) {
         uiLog(`plugin list: ${(m.list as any[]).length} plugins stored in ${Math.round(performance.now() - tp)} ms`);
         requestAnimationFrame(() => uiLog(`plugin list on screen ${Math.round(performance.now() - tp)} ms after it arrived`));
       }
+      pluginsKnown = true;
+      reportMissingPlugins();
       break;
     }
     case 'plugins.scan':
@@ -509,6 +517,7 @@ function onMessage(m: any) {
           try {
             useConsole.getState().loadShow(withCrashedPluginOff(parseShow(m.text)));
             uiLog(`restored show "${useConsole.getState().showName}"`);
+            afterShowOpened();
           } catch (err) {
             console.error('Could not restore the last show', err);
             uiLog(`could not restore the last show: ${err}`);
@@ -614,6 +623,19 @@ function onMessage(m: any) {
         }
       }
       break;
+    case 'media.checked': {
+      const moved: Record<string, string> = m.moved && typeof m.moved === 'object' ? m.moved : {};
+      if (Object.keys(moved).length) {
+        withoutHistory(() => useConsole.getState().update((s) => relinkClips(s, moved)));
+        uiLog(`relinked ${Object.keys(moved).length} audio file(s)`);
+      }
+      const missing: string[] = Array.isArray(m.missing) ? m.missing : [];
+      useNative.setState({
+        missingMedia: missing.length ? missing : undefined,
+        ...(Object.keys(moved).length && !missing.length ? { notice: `Found ${Object.keys(moved).length} moved audio file${Object.keys(moved).length > 1 ? 's' : ''}` } : {}),
+      });
+      break;
+    }
     case 'show.backups':
       useNative.setState({ backups: Array.isArray(m.list) ? m.list : [] });
       break;
@@ -626,6 +648,7 @@ function onMessage(m: any) {
             ? { showPath: undefined, notice: `Restored backup ${m.backup}. Save it to keep it.` }
             : { showPath: m.path, notice: `Opened ${String(m.path).split(/[\\/]/).pop()}` },
         );
+        afterShowOpened();
       } catch (err) {
         useNative.setState({ notice: `Could not open show: ${err}` });
       }
@@ -775,4 +798,27 @@ export function disconnectNative() {
   sock?.close();
   meters = new Map();
   if (useNative.getState().status !== 'off') useNative.setState({ status: 'off', inserts: {}, perf: undefined });
+}
+
+// ---- a show opened on another computer: its audio files and plugins -------------
+let pluginsKnown = false;
+let missingReported = true;
+function afterShowOpened() {
+  missingReported = false;
+  useNative.setState({ missingMedia: undefined, missingPlugins: undefined });
+  const files = clipFiles(useConsole.getState());
+  if (files.length) sendNative({ type: 'media.check', files, showPath: useNative.getState().showPath });
+  reportMissingPlugins();
+}
+function reportMissingPlugins() {
+  if (missingReported || !pluginsKnown) return;
+  missingReported = true;
+  const list = missingPlugins(useConsole.getState(), (id) => !!getPlugin(id));
+  useNative.setState({ missingPlugins: list.length ? describeMissing(list) : undefined });
+  if (list.length) uiLog(`plugins not on this computer: ${describeMissing(list)}`);
+}
+/** Look for the show's missing audio in a folder the engineer picks. */
+export function relinkMedia() {
+  const files = useNative.getState().missingMedia;
+  if (files?.length) sendNative({ type: 'media.relink', files });
 }

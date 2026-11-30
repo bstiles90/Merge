@@ -587,7 +587,7 @@ void Engine::handleMessage (int clientId, const juce::String& text)
     else if (type == "device.set") setDevice (msg);
     else if (type == "loudness.reset") mix.loudness.reset();
     else if (type == "engine.multicore") setMulticore ((bool) msg["on"]);
-    else if (type.startsWith ("show.") || type == "logic.open" || type == "media.import" || type == "intel.save") handleShowMessage (clientId, type, msg); // file dialogs
+    else if (type.startsWith ("show.") || type == "logic.open" || type == "media.import" || type == "media.check" || type == "media.relink" || type == "intel.save") handleShowMessage (clientId, type, msg); // file dialogs
     else if (type == "transport") handleTransport (clientId, msg);
     else if (type == "media.peaks")
     {
@@ -706,6 +706,44 @@ juce::File Engine::showFolder() const
     auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Merge Shows");
     dir.createDirectory();
     return dir;
+}
+
+juce::var Engine::findMedia (const juce::StringArray& files, const juce::Array<juce::File>& dirs, int depth)
+{
+    auto* moved = new juce::DynamicObject();
+    juce::Array<juce::var> missing;
+    // names still wanted -> their old paths (several clips can share one file)
+    std::map<juce::String, juce::StringArray> wanted;
+    for (const auto& path : files)
+    {
+        if (path.isEmpty() || moved->hasProperty (path)) continue;
+        const juce::File f (juce::File::isAbsolutePath (path) ? path : juce::String());
+        if (f.existsAsFile()) continue;
+        wanted[f.getFileName().isNotEmpty() ? f.getFileName().toLowerCase() : path.fromLastOccurrenceOf ("/", false, false).toLowerCase()].addIfNotAlreadyThere (path);
+    }
+    // a folder's own files before its subfolders; at most 20000 folders
+    int visited = 0;
+    std::function<void (const juce::File&, int)> walk = [&] (const juce::File& dir, int left) {
+        if (wanted.empty() || ++visited > 20000) return;
+        juce::Array<juce::File> subdirs;
+        for (const auto& entry : juce::RangedDirectoryIterator (dir, false, "*", juce::File::findFilesAndDirectories | juce::File::ignoreHiddenFiles))
+        {
+            const auto& f = entry.getFile();
+            if (entry.isDirectory()) { subdirs.add (f); continue; }
+            if (auto it = wanted.find (f.getFileName().toLowerCase()); it != wanted.end())
+            {
+                for (const auto& old : it->second) moved->setProperty (old, f.getFullPathName());
+                wanted.erase (it);
+            }
+        }
+        if (left > 0)
+            for (const auto& d : subdirs) walk (d, left - 1);
+    };
+    for (const auto& d : dirs)
+        if (d.isDirectory()) walk (d, depth);
+    for (const auto& [name, olds] : wanted)
+        for (const auto& old : olds) missing.add (old);
+    return obj ({ { "moved", juce::var (moved) }, { "missing", missing } });
 }
 
 bool Engine::writeAtomically (const juce::File& f, const juce::String& text)
@@ -857,6 +895,30 @@ void Engine::handleShowMessage (int clientId, const juce::String& type, const ju
                                   send (obj ({ { "type", "logic.opened" }, { "name", pkg.getFileNameWithoutExtension() },
                                                { "data", juce::Base64::toBase64 (mb.getData(), mb.getSize()) } }), clientId);
                               });
+    }
+    else if (type == "media.check" || type == "media.relink")
+    {
+        // a show's audio files that aren't where it says (moved to another Mac or drive): look for
+        // them by name next to the show (check), or in a folder the engineer picks (relink)
+        juce::StringArray files;
+        if (auto* a = msg["files"].getArray()) for (auto& f : *a) files.add (f.toString());
+        auto reply = [this, clientId] (const juce::var& found) { send (obj ({ { "type", "media.checked" }, { "moved", found["moved"] }, { "missing", found["missing"] } }), clientId); };
+        if (type == "media.check")
+        {
+            juce::Array<juce::File> dirs;
+            if (const auto sp = msg["showPath"].toString(); juce::File::isAbsolutePath (sp)) dirs.add (juce::File (sp).getParentDirectory());
+            reply (findMedia (files, dirs, 3));
+        }
+        else
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Find the missing audio files (choose the folder they are in)", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                  [files, reply] (const juce::FileChooser& fc) {
+                                      const auto dir = fc.getResult();
+                                      if (! dir.isDirectory()) return;
+                                      reply (findMedia (files, { dir }, 6));
+                                  });
+        }
     }
     else if (type == "media.import")
     {

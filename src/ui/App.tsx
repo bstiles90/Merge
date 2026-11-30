@@ -16,7 +16,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { InsertSlot } from '../core/types';
 import { setSlotOffline } from '../core/pluginOff';
 import { canRedo, canUndo, installHistory, onHistoryChange, redo, undo } from '../core/history';
-import { sendNative, startEmbedded, useNative, type NativePerf } from '../native/bridge';
+import { relinkMedia, sendNative, startEmbedded, useNative, type NativePerf } from '../native/bridge';
 import { EMBEDDED } from '../native/embedded';
 import { MultitrackImport } from './MultitrackImport';
 import { IntelligenceView } from './IntelligenceView';
@@ -363,7 +363,7 @@ export function App() {
   };
   const engine = useEngine();
   // not st.inserts: plugin updates must not redraw the whole console
-  const native = useNative(useShallow((st) => ({ status: st.status, notice: st.notice, crashed: st.crashed, stalled: st.stalled, showPath: st.showPath, error: st.error })));
+  const native = useNative(useShallow((st) => ({ status: st.status, notice: st.notice, crashed: st.crashed, stalled: st.stalled, missingMedia: st.missingMedia, missingPlugins: st.missingPlugins, showPath: st.showPath, error: st.error })));
   const [starting, setStarting] = useState(false);
   const [err, setErr] = useState('');
   const s = useConsole();
@@ -576,6 +576,19 @@ export function App() {
       {native.notice && <div className="notice-bar">{native.notice}</div>}
       <MultitrackImport />
       {backupsOpen && <BackupsDialog onClose={() => setBackupsOpen(false)} />}
+      {native.missingMedia && (
+        <div className="error-bar">
+          {native.missingMedia.length} audio file{native.missingMedia.length > 1 ? 's' : ''} in this show could not be found ({native.missingMedia.slice(0, 3).map((f) => f.split(/[\\/]/).pop()).join(', ')}{native.missingMedia.length > 3 ? '…' : ''}).
+          <button onClick={() => relinkMedia()} title="Choose the folder the audio is in now: Merge finds the files by name (in its subfolders too)">Find them…</button>
+          <button onClick={() => useNative.setState({ missingMedia: undefined })}>Dismiss</button>
+        </div>
+      )}
+      {native.missingPlugins && (
+        <div className="error-bar">
+          Not on this computer (or not scanned yet): {native.missingPlugins}. Those slots pass audio through untouched and keep their settings.
+          <button onClick={() => useNative.setState({ missingPlugins: undefined })}>Dismiss</button>
+        </div>
+      )}
       {native.stalled && (
         <div className="error-bar crash-bar">
           {native.stalled.plugin} on {native.stalled.strip} stalled the mixer.

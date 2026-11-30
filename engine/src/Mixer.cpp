@@ -3,6 +3,51 @@
 
 namespace merge
 {
+namespace
+{
+/** Windowed-sinc kernel for playing a file at another sample rate: 8 zero crossings each side,
+    Kaiser window (beta 8, about -80 dB), tabulated at 512 points per zero crossing. */
+struct SincTable
+{
+    static constexpr int kHalf = 8, kRes = 512;
+    std::array<float, kHalf * kRes + 2> v {};
+    SincTable()
+    {
+        auto bessel0 = [] (double x) {
+            double sum = 1, term = 1;
+            for (int k = 1; k < 40; ++k) { term *= (x / (2 * k)) * (x / (2 * k)); sum += term; }
+            return sum;
+        };
+        constexpr double beta = 8.0;
+        for (size_t i = 0; i < v.size(); ++i)
+        {
+            const double u = (double) i / kRes;
+            if (u >= kHalf) { v[i] = 0; continue; }
+            const double s = u == 0 ? 1.0 : std::sin (juce::MathConstants<double>::pi * u) / (juce::MathConstants<double>::pi * u);
+            const double r = u / kHalf;
+            v[i] = (float) (s * bessel0 (beta * std::sqrt (1.0 - r * r)) / bessel0 (beta));
+        }
+    }
+    /** the kernel at `u` zero crossings from its centre */
+    float at (double u) const noexcept
+    {
+        u = std::abs (u) * kRes;
+        const int i = (int) u;
+        if (i >= kHalf * kRes) return 0.0f;
+        const float t = (float) (u - i);
+        return v[(size_t) i] + (v[(size_t) i + 1] - v[(size_t) i]) * t;
+    }
+};
+const SincTable& sincTable()
+{
+    static const SincTable t;
+    return t;
+}
+} // namespace
+} // namespace merge
+
+namespace merge
+{
 
 // ======================================================================= Loudness
 void LoudnessMeter::prepare (double fs)
@@ -316,7 +361,9 @@ void Mixer::prepare (double sr, int block, int, int)
     for (auto& sc : scratch)
     {
         sc.play.setSize (2, maxBlock);
-        sc.read.setSize (2, maxBlock * 4 + 8); // playback up to 4x the device rate (e.g. 192k files at 48k)
+        sincTable(); // built here, not on the audio thread
+        // playback up to 4x the device rate (e.g. 192k files at 48k), plus the resampler's reach
+        sc.read.setSize (2, maxBlock * 4 + 4 * 2 * SincTable::kHalf + 16);
         sc.raw.setSize (2, maxBlock);
     }
     mainFromBuses.setSize (2, maxBlock);
@@ -1090,6 +1137,7 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
     stripActive[(size_t) c] = true;
 }
 
+
 void Mixer::readClips (const ChannelPlan& cp, float* const* dst, int n, juce::int64 pos, juce::AudioBuffer<float>& readBuf) noexcept
 {
     juce::FloatVectorOperations::clear (dst[0], n);
@@ -1119,20 +1167,32 @@ void Mixer::readClips (const ChannelPlan& cp, float* const* dst, int n, juce::in
         }
         else
         {
-            // other rates: linear interpolation from exact positions (no state across blocks)
-            const auto base = (juce::int64) std::floor (from);
-            const double frac = from - (double) base;
-            const int need = juce::jmin (readBuf.getNumSamples(), (int) std::ceil (frac + count * ratio) + 2);
-            if (! f->reader->read (rb, fch, base, need)) diskMisses.fetch_add (1, std::memory_order_relaxed);
+            // other rates: windowed sinc from exact positions (no state across blocks, so seeking
+            // and looping stay sample-accurate). Going down in rate, the cutoff follows the new
+            // Nyquist so nothing above it folds back.
+            const auto& sinc = sincTable();
+            const double fc = juce::jmin (1.0, 1.0 / ratio);
+            const double reach = SincTable::kHalf / fc; // kernel half-width in file samples
+            const int half = (int) std::ceil (reach);
+            const auto base = (juce::int64) std::floor (from) - half; // file sample at rb[..][0]
+            const double x0 = from - (double) base;
+            const int need = juce::jmin (readBuf.getNumSamples(), (int) std::ceil (x0 + count * ratio) + half + 2);
+            // before the file's start: silence (the reader isn't asked for negative positions)
+            const int pre = (int) juce::jlimit ((juce::int64) 0, (juce::int64) need, -base);
+            for (int c = 0; c < fch; ++c) juce::FloatVectorOperations::clear (rb[c], pre);
+            float* rbAt[2] = { rb[0] + pre, rb[1] + pre };
+            if (pre < need && ! f->reader->read (rbAt, fch, base + pre, need - pre)) diskMisses.fetch_add (1, std::memory_order_relaxed);
             for (int c = 0; c < 2; ++c)
             {
                 const float* in = rb[juce::jmin (c, fch - 1)];
                 for (int i = 0; i < count; ++i)
                 {
-                    const double x = frac + i * ratio;
-                    const int j = juce::jmin (need - 2, (int) x);
-                    const float t = (float) (x - j);
-                    dst[c][at + i] += in[j] + (in[j + 1] - in[j]) * t;
+                    const double x = x0 + i * ratio;
+                    const int k0 = juce::jmax (0, (int) std::ceil (x - reach));
+                    const int k1 = juce::jmin (need - 1, (int) std::floor (x + reach));
+                    float sum = 0.0f;
+                    for (int k = k0; k <= k1; ++k) sum += in[k] * sinc.at ((x - k) * fc);
+                    dst[c][at + i] += sum * (float) fc;
                 }
             }
         }
