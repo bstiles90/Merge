@@ -6,11 +6,14 @@ name: Merge Intelligence Beta
 # Published as the rolling pre-release "intelligence-beta" (never marked Latest, never replaces
 # the Merge "beta" or stable releases). Research only: not for services.
 
+# PAUSED (November 2026): no builds on push while the focus is making the Merge DAW solid.
+# Run it by hand (Actions > Merge Intelligence Beta > Run workflow) if a build is needed; to resume
+# automatic builds, put this back under "on:":
+#   push:
+#     branches: ['**']
+#     paths: ['engine/**', 'src/**', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts',
+#             'research/intelligence/mi/**', '.github/workflows/intelligence-beta.yml']
 on:
-  push:
-    branches: ['**']
-    paths: ['engine/**', 'src/**', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts',
-            'research/intelligence/mi/**', '.github/workflows/intelligence-beta.yml']
   workflow_dispatch:
 
 jobs:
