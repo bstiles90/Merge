@@ -75,6 +75,12 @@ export interface NativePerf {
   multicore?: boolean;
   /** multi-core paused after a plugin stalled on a worker thread */
   stalledOff?: boolean;
+  /** the audio engine has been inside one block this long (ms): stuck, most likely in a plugin */
+  stuckMs?: number;
+  /** the audio device is open but asked for no audio in the last second */
+  noBlocks?: boolean;
+  /** the plugin it is inside, if known */
+  stuckIn?: string;
   /** when the console received this report (performance.now()); reports come once a second */
   at?: number;
 }
@@ -447,7 +453,7 @@ function onMessage(m: any) {
       break;
     }
     case 'perf':
-      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads, multicore: m.multicore, stalledOff: m.stalledOff, at: performance.now() } });
+      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads, multicore: m.multicore, stalledOff: m.stalledOff, stuckMs: m.stuckMs, stuckIn: m.stuckIn, noBlocks: m.noBlocks, at: performance.now() } });
       break;
     case 'mix.stalled': {
       const ch = useConsole.getState().channels[m.channel];

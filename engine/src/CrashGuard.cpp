@@ -21,9 +21,8 @@ thread_local int tRole = 0; // 1 = audio thread, 2 = message thread
 std::atomic<const Tag*> gAudioTag { nullptr }, gMainTag { nullptr };
 char gPath[2048] {};
 
-void writeCulprit() noexcept
+void writeCulpritTag (const Tag* t) noexcept
 {
-    const Tag* t = tCurrent;
     if (t == nullptr || gPath[0] == 0) return;
 #if JUCE_WINDOWS
     int fd = _open (gPath, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
@@ -38,6 +37,8 @@ void writeCulprit() noexcept
     ::close (fd);
 #endif
 }
+
+void writeCulprit() noexcept { writeCulpritTag (tCurrent); }
 
 #if JUCE_WINDOWS
 LONG WINAPI onException (EXCEPTION_POINTERS*)
@@ -72,6 +73,19 @@ void markAudioThread() noexcept { tRole = 1; gAudioTag.store (tCurrent, std::mem
 void markMainThread() noexcept { tRole = 2; gMainTag.store (tCurrent, std::memory_order_relaxed); }
 const Tag* audioThreadTag() noexcept { return gAudioTag.load (std::memory_order_relaxed); }
 const Tag* mainThreadTag() noexcept { return gMainTag.load (std::memory_order_relaxed); }
+
+void blame (const Tag* t) noexcept { writeCulpritTag (t); }
+void clearBlame()
+{
+    if (gPath[0] != 0) juce::File (juce::String::fromUTF8 (gPath)).deleteFile();
+}
+
+juce::String nameOf (const Tag* t)
+{
+    if (t == nullptr) return {};
+    const auto parts = juce::StringArray::fromTokens (juce::String::fromUTF8 (t->text).trim(), "\t", "");
+    return parts.size() >= 3 ? parts[2] : juce::String();
+}
 
 juce::String describe (const Tag* t)
 {

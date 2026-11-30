@@ -108,6 +108,7 @@ private:
     std::atomic<int> perfBlocks { 0 }, perfOverruns { 0 };
     double perfSampleRate = 48000;
     int perfTick = 0, perfLastXruns = -1;
+    bool noBlocksLogged = false;
     void reportPerformance();
     static bool multicoreSetting();
     void setMulticore (bool on);

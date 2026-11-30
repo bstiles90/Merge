@@ -85,11 +85,11 @@ public:
     explicit HangWatchdog (Engine& e) : Thread ("Merge watchdog"), engine (e) {}
     ~HangWatchdog() override { stopThread (2000); }
 
-    static constexpr double kAudioHangMs = 1000, kMainHangMs = 2000;
+    static constexpr double kAudioHangMs = 1000, kMainHangMs = 2000, kBlameMs = 3000;
 
     void run() override
     {
-        bool audioHung = false, mainHung = false;
+        bool audioHung = false, mainHung = false, blamed = false;
         double audioWorst = 0, mainWorst = 0;
         while (! threadShouldExit())
         {
@@ -105,11 +105,20 @@ public:
                          + " (" + juce::String (engine.mix.getThreads()) + " mix thread(s))");
                 audioHung = true;
                 audioWorst = juce::jmax (audioWorst, audioFor);
+                // stuck for good, most likely: if Merge is force-quit now, the next launch offers to switch it off
+                if (! blamed && audioFor > kBlameMs && crash::audioThreadTag() != nullptr)
+                {
+                    crash::blame (crash::audioThreadTag());
+                    blamed = true;
+                    log ("[hang] still stuck after " + ms (audioFor) + " in " + crash::describe (crash::audioThreadTag())
+                         + ": quit Merge and it will offer to switch that plugin off when it opens again");
+                }
             }
             else if (audioHung)
             {
                 log ("[hang] audio thread back after about " + ms (audioWorst));
-                audioHung = false;
+                if (blamed) crash::clearBlame();
+                audioHung = blamed = false;
                 audioWorst = 0;
             }
             // message thread: the 30 Hz timer stopped ticking
@@ -310,9 +319,33 @@ void Engine::reportPerformance()
         std::cout << "[perf] load " << juce::roundToInt (avg * 100) << "% avg, " << juce::roundToInt (peak * 100) << "% peak; "
                   << overruns << " late block(s), " << disk << " disk miss(es), " << xruns << " device dropout(s)"
                   << ", " << mix.getThreads() << " thread(s)" << (playing ? " (playing)" : "") << std::endl;
-    send (obj ({ { "type", "perf" }, { "load", round3 (avg) }, { "peak", round3 (peak) }, { "late", overruns },
-                 { "disk", disk }, { "xruns", xruns }, { "playing", playing }, { "threads", mix.getThreads() },
-                 { "multicore", multicoreSetting() }, { "stalledOff", mix.parallelSwitchedOff() } }));
+    // one audio block that hasn't returned for over a second: the audio is stuck (in a plugin, most likely)
+    const double busySince = audioBusySinceMs.load();
+    const double stuckMs = busySince > 0 ? juce::Time::getMillisecondCounterHiRes() - busySince : 0;
+    auto perf = obj ({ { "type", "perf" }, { "load", round3 (avg) }, { "peak", round3 (peak) }, { "late", overruns },
+                       { "disk", disk }, { "xruns", xruns }, { "playing", playing }, { "threads", mix.getThreads() },
+                       { "multicore", multicoreSetting() }, { "stalledOff", mix.parallelSwitchedOff() } });
+    // a device that is open but asked for no audio at all in the last second (nothing plays, the playhead stays put)
+    auto* dev = devices.getCurrentAudioDevice();
+    if (blocks == 0 && dev != nullptr && stuckMs <= 1000)
+    {
+        perf.getDynamicObject()->setProperty ("noBlocks", true);
+        if (! noBlocksLogged)
+            std::cout << "[audio] " << dev->getName() << " asked for no audio in the last second (device "
+                      << (dev->isPlaying() ? "says it is running" : "not running") << ")" << std::endl;
+        noBlocksLogged = true;
+    }
+    else if (blocks > 0 && noBlocksLogged)
+    {
+        std::cout << "[audio] " << (dev ? dev->getName() : juce::String ("device")) << " is delivering audio again" << std::endl;
+        noBlocksLogged = false;
+    }
+    if (stuckMs > 1000)
+    {
+        perf.getDynamicObject()->setProperty ("stuckMs", juce::roundToInt (stuckMs));
+        perf.getDynamicObject()->setProperty ("stuckIn", crash::nameOf (crash::audioThreadTag()));
+    }
+    send (perf);
 }
 
 void Engine::changeListenerCallback (juce::ChangeBroadcaster*)

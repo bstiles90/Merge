@@ -15,6 +15,12 @@ describe('DSP chip', () => {
     expect(stuck?.level).toBe('bad');
   });
 
+  it('says the audio is stuck, and in which plugin', () => {
+    const stuck = chipState({ ...normal, load: 0, stuckMs: 4200, stuckIn: 'Weiss Deess' }, 5000);
+    expect(stuck?.text).toBe('AUDIO STUCK · Weiss Deess');
+    expect(stuck?.level).toBe('bad');
+  });
+
   it('shows rounded average load and labels multiple cores', () => {
     expect(chipState({ ...normal, load: 0.451, threads: 3 }, 5000)?.text).toBe('DSP 45% · 3 cores');
     expect(chipState({ ...normal, threads: 1 }, 5000)?.text).toBe('DSP 45%');

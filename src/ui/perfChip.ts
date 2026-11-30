@@ -32,6 +32,14 @@ export function chipState(
       level: 'bad',
       title: `No report from the audio engine for ${Math.round((nowMs - perf.at) / 1000)} s: it is stuck (a plugin, most likely). merge.log names what it is inside.`,
     };
+  if (perf.stuckMs)
+    return {
+      text: perf.stuckIn ? `AUDIO STUCK · ${perf.stuckIn}` : 'AUDIO STUCK',
+      level: 'bad',
+      title: `The audio has been stuck for ${Math.round(perf.stuckMs / 1000)} s${perf.stuckIn ? ` inside ${perf.stuckIn}` : ''}: nothing plays and the playhead can't move. Quit Merge; when it opens again it offers to switch that plugin off.`,
+    };
+  if (perf.noBlocks)
+    return { text: 'NO AUDIO FROM DEVICE', level: 'bad', title: 'The audio interface is open but asked Merge for no audio in the last second: nothing plays and the playhead cannot move. Try another device or buffer size in Audio settings.' };
   const text = `DSP ${Math.round(perf.load * 100)}%${perf.threads && perf.threads > 1 ? ` · ${perf.threads} cores` : ''}`;
   const reason = perfBadReason(perf);
   if (reason) return { text, level: 'bad', title: `${reason} in the last second` };
