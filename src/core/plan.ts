@@ -19,10 +19,12 @@ export interface PlanInsert {
 
 /** A strip's plugins for the engine; with its sidechain key when one is chosen (and still allowed). */
 const inserts = (list: InsertSlot[], s?: ConsoleState, owner?: InsertOwner): PlanInsert[] =>
-  list.filter((i) => !i.offline).map((i) => {
-    const sc = s && owner ? planSidechain(s, owner, i) : undefined;
-    return { id: i.id, pluginId: i.pluginId, bypass: i.bypass, ...(sc ? { sc } : {}) };
-  });
+  s?.safeMode
+    ? [] // safe mode: nothing loaded
+    : list.filter((i) => !i.offline).map((i) => {
+        const sc = s && owner ? planSidechain(s, owner, i) : undefined;
+        return { id: i.id, pluginId: i.pluginId, bypass: i.bypass || !!s?.pluginsBypassed, ...(sc ? { sc } : {}) };
+      });
 const r = (x: number) => Math.round(x * 1e6) / 1e6; // keep the JSON small and stable
 
 /** Where a bus goes: 'main', another bus id, or '' (outputs only). Loops are cut. */

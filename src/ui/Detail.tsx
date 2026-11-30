@@ -5,7 +5,7 @@ import { newId, PALETTE } from '../core/defaults';
 import { useConsole } from '../core/store';
 import { createsLoop } from '../core/plan';
 import type { Channel, InsertSlot, SourceKind } from '../core/types';
-import { fmtMs, Knob, Toggle } from './controls';
+import { ConfirmButton, fmtMs, Knob, Toggle } from './controls';
 import { ChannelPanel } from './ChannelPanel';
 import { useEngineInputs } from './useEngine';
 import { sendNative, useNative } from '../native/bridge';
@@ -155,7 +155,7 @@ export function Inserts({ inserts, onChange }: { inserts: InsertSlot[]; onChange
                 [n[i - 1], n[i]] = [n[i], n[i - 1]];
                 onChange(n);
               }}>↑</button>
-              <button className="icon-btn" title="Remove" onClick={() => onChange(inserts.filter((x) => x.id !== ins.id))}>✕</button>
+              <ConfirmButton className="icon-btn" ask="Remove?" title="Remove this plugin (its settings are lost)" onConfirm={() => onChange(inserts.filter((x) => x.id !== ins.id))}>✕</ConfirmButton>
             </div>
             {err && open !== ins.id && <div className="insert-err">{err}</div>}
             {open === ins.id && (

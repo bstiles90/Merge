@@ -167,6 +167,7 @@ private:
         void run() override
         {
             juce::ScopedNoDenormals noDenormals;
+            crash::markWorkerThread (id); // a stall names the plugin this worker is stuck in
             juce::WorkgroupToken token;
             int joined = -1;
             while (! threadShouldExit())
@@ -932,7 +933,11 @@ void Mixer::runRound (int first, int count, bool parallel) noexcept
             {
                 if (! stripStuck[(size_t) c].exchange (true, std::memory_order_acq_rel))
                     stuckStrips.fetch_add (1, std::memory_order_acq_rel);
-                stalledStrip.store (c, std::memory_order_relaxed);
+                // which plugin: the one a worker is still inside (copied: the plugin may go away)
+                stalledTag.text[0] = 0;
+                for (int w = 0; w < crash::kMaxWorkers; ++w)
+                    if (const auto* t = crash::workerTag (w)) { stalledTag = *t; break; }
+                stalledStrip.store (c, std::memory_order_release);
                 parallelOff.store (true, std::memory_order_relaxed); // back to one thread
                 break;
             }

@@ -345,3 +345,40 @@ export function Toggle({
 export const fmtHz = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}k` : `${Math.round(v)}`);
 export const fmtDb = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`;
 export const fmtMs = (v: number) => (v >= 100 ? `${Math.round(v)}ms` : `${v.toFixed(1)}ms`);
+
+/** A destructive button that takes two clicks: the first arms it (red, with a question) for three
+ *  seconds, the second does it. Moving the pointer away disarms it. */
+export function ConfirmButton({
+  onConfirm,
+  children,
+  ask = 'Delete?',
+  className = '',
+  title,
+}: {
+  onConfirm: () => void;
+  children: React.ReactNode;
+  ask?: string;
+  className?: string;
+  title?: string;
+}) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 3000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+  return (
+    <button
+      className={className + (armed ? ' confirm' : '')}
+      title={title ? `${title} (click twice)` : 'Click twice'}
+      onClick={() => {
+        if (!armed) return setArmed(true);
+        setArmed(false);
+        onConfirm();
+      }}
+      onMouseLeave={() => setArmed(false)}
+    >
+      {armed ? ask : children}
+    </button>
+  );
+}

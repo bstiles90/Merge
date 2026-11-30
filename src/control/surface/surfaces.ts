@@ -165,6 +165,11 @@ function handle(l: Live, ev: SurfaceEvent) {
     case 'alive':
       useSurfaceLive.setState((x) => ({ alive: { ...x.alive, [l.cfg.id]: Date.now() } }));
       return;
+    default:
+      break;
+  }
+  if (s.locked) return; // console lock: the surface moves nothing
+  switch (ev.kind) {
     case 'fader': {
       const db = faderValueToDb(ev.value);
       if (ev.strip === 8) s.updateMain({ faderDb: db });

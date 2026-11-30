@@ -940,17 +940,23 @@ void testPluginHosting (const juce::String& pluginPath)
             double worstMs = 0;
             float level = 0;
             int stalled = -1;
+            juce::String stalledName;
             for (int b = 0; b < 60; ++b)
             {
                 const auto t0 = juce::Time::getHighResolutionTicks();
                 e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
                 worstMs = juce::jmax (worstMs, juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1000.0);
                 if (b > 40) level = juce::jmax (level, out.getMagnitude (0, 0, kBlock));
-                if (const int st = e.mixer().takeStalledStrip(); st >= 0) stalled = st;
+                if (const int st = e.mixer().takeStalledStrip(); st >= 0)
+                {
+                    stalled = st;
+                    stalledName = crash::nameOf (e.mixer().stalledTag.text[0] ? &e.mixer().stalledTag : nullptr);
+                }
             }
             check (worstMs < 700 && stalled >= 0 && e.mixer().parallelSwitchedOff() && level > 0.01f,
                    "a plugin stalling on a worker can't freeze the mix (channel left out, back to one thread)",
                    "longest block " + juce::String (worstMs, 0) + " ms, stalled channel " + juce::String (stalled + 1) + ", level " + juce::String (level, 3));
+            check (stalledName.containsIgnoreCase ("Test Gain"), "the stall alert names the plugin that stalled", "\"" + stalledName + "\"");
             pump (1700); // the stalled plugin returns
             for (int b = 0; b < 10; ++b) e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
             check (e.mixer().stuckStrips.load() == 0, "the stalled channel plays again once its plugin returns");

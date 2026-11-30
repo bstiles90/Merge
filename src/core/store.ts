@@ -55,6 +55,7 @@ export const useConsole = create<ConsoleStore>()(withStereoLinks((set, get) => (
   ...loadAutosave(),
   dispatch: (calls) => {
     const list = Array.isArray(calls) ? calls : [calls];
+    if (get().locked && !list.every((c) => c.type === 'console.lock')) return;
     const steps = timedSteps(list);
     if (steps) {
       void runMacro(macroHost, { id: 'dispatch', name: '', color: '', steps });
@@ -86,6 +87,8 @@ export const useConsole = create<ConsoleStore>()(withStereoLinks((set, get) => (
     const s = get();
     const key = s.userKeys.find((k) => k.id === id);
     if (!key || s.keyStates[id]) return; // ignore auto-repeat while held
+    // locked: only a key that unlocks does anything
+    if (s.locked && !key.actions.some((a) => a.type === 'console.lock')) return;
     // fades / waits: the key's actions run as a timed sequence (the key is lit until it's done)
     const steps = timedSteps(key.actions);
     if (steps) {
@@ -104,13 +107,14 @@ export const useConsole = create<ConsoleStore>()(withStereoLinks((set, get) => (
     const next = key.mode === 'momentary' && !timedSteps(key.actions) ? runActions(stateOnly(s), key.actions) : stateOnly(s);
     set({ ...next, keyStates: { ...s.keyStates, [id]: false } });
   },
-  loadShow: (show) => set({ ...defaultState(), ...show, keyStates: {} }),
+  // safe mode carries over: a show opened in safe mode opens without its plugins
+  loadShow: (show) => set({ ...defaultState(), ...show, keyStates: {}, pluginsBypassed: false, locked: false, safeMode: !!get().safeMode }),
 })));
 
 // ---- show files ------------------------------------------------------------
 // JSON has no Infinity; encode -Infinity faders as the string "-inf".
 export function serializeShow(s: ConsoleState): string {
-  const { keyStates: _k, macrosRunning: _m, ...rest } = s;
+  const { keyStates: _k, macrosRunning: _m, pluginsBypassed: _pb, safeMode: _sm, locked: _l, ...rest } = s;
   return JSON.stringify(
     { format: 'merge-show', version: 1, show: { ...rest, transport: { ...s.transport, playing: false, recording: false } } },
     (_key, v) => (v === -Infinity ? '-inf' : v),

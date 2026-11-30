@@ -323,4 +323,10 @@ export interface ConsoleState {
   macros?: Macro[];
   /** macros running right now (not saved) */
   macrosRunning?: string[];
+  /** emergency: every plugin bypassed (session only, not saved; each plugin keeps its own bypass) */
+  pluginsBypassed?: boolean;
+  /** safe mode: no plugins loaded at all; the show keeps them and their settings (session only) */
+  safeMode?: boolean;
+  /** console lock: the screen, keys, MIDI and surfaces do nothing until unlocked (session only) */
+  locked?: boolean;
 }

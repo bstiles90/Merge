@@ -28,6 +28,10 @@ const Tag* current() noexcept;
 void markAudioThread() noexcept;
 void markMainThread() noexcept;
 const Tag* audioThreadTag() noexcept;
+/** Mixer worker threads (0..kMaxWorkers-1): the plugin each is inside (null = none). */
+constexpr int kMaxWorkers = 64;
+void markWorkerThread (int index) noexcept;
+const Tag* workerTag (int index) noexcept;
 const Tag* mainThreadTag() noexcept;
 /** Write `t` as the culprit now (a plugin hanging the audio thread: if Merge is then force-quit,
     the next launch offers to switch that plugin off, as after a crash). */
@@ -36,6 +40,8 @@ void blame (const Tag* t) noexcept;
 void clearBlame();
 /** The plugin's display name in a tag ("" if none). */
 juce::String nameOf (const Tag* t);
+/** The plugin's slot id in a tag ("" if none). */
+juce::String slotOf (const Tag* t);
 /** "render  Weiss Deess (ins_x)" for a log line, or "no plugin". */
 juce::String describe (const Tag* t);
 

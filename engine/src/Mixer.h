@@ -115,7 +115,9 @@ public:
     std::vector<int> takeStripsPerThread();
     /** Multi-core stall guard: the strip whose plugins stalled on a worker (-1 = none; a channel,
         or kNumChannels + bus) since the last call. When it happens the mixer goes back to one thread until prepared again. */
-    int takeStalledStrip() noexcept { return stalledStrip.exchange (-1); }
+    int takeStalledStrip() noexcept { return stalledStrip.exchange (-1, std::memory_order_acq_rel); }
+    /** The plugin a worker was stuck in when the strip stalled (read after takeStalledStrip). */
+    crash::Tag stalledTag;
     bool parallelSwitchedOff() const noexcept { return parallelOff.load(); }
     std::atomic<int> stalledStrip { -1 }, stuckStrips { 0 };
     std::atomic<bool> parallelOff { false };

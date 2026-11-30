@@ -77,7 +77,7 @@ export function handleGenericMidi(d: number[], _port?: string) {
     return;
   }
 
-  // user keys: note on / CC > 0 press, note off / CC 0 release
+  // user keys: note on / CC > 0 press, note off / CC 0 release (a locked console ignores all but an unlock key)
   for (const key of s.userKeys) {
     if (!key.midi || key.midi.data1 !== data1) continue;
     const kType = key.midi.status & 0xf0;
@@ -90,7 +90,7 @@ export function handleGenericMidi(d: number[], _port?: string) {
       else s.releaseKey(key.id);
     }
   }
-  if (type === 0xb0) for (const m of s.midiFaders) if (m.status === status && m.data1 === data1) setStripFader(m.target, faderPosToDb(data2 / 127));
+  if (type === 0xb0 && !s.locked) for (const m of s.midiFaders) if (m.status === status && m.data1 === data1) setStripFader(m.target, faderPosToDb(data2 / 127));
 }
 
 /** Browser: ask for Web MIDI (the app's engine provides MIDI by itself). */

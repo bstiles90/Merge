@@ -227,5 +227,8 @@ export function defaultState(): ConsoleState {
     loudnessTarget: -11,
     truePeakCeiling: -1,
     meterYellowDb: -10,
+    pluginsBypassed: false,
+    safeMode: false,
+    locked: false,
   };
 }

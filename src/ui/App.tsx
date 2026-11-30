@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { installHotkeys } from '../control/hotkeys';
+import { eventToHotkey, installHotkeys } from '../control/hotkeys';
 import '../control/surface/surfaces'; // control surfaces start with the console
 import { defaultState } from '../core/defaults';
 import { anySolo, soloInPlace } from '../core/mix';
@@ -14,6 +14,7 @@ import { services } from '../core/services';
 import { bootEngine, useEngine } from './useEngine';
 import { useShallow } from 'zustand/react/shallow';
 import type { InsertSlot } from '../core/types';
+import { setSlotOffline } from '../core/pluginOff';
 import { sendNative, startEmbedded, useNative, type NativePerf } from '../native/bridge';
 import { EMBEDDED } from '../native/embedded';
 import { MultitrackImport } from './MultitrackImport';
@@ -361,7 +362,7 @@ export function App() {
   };
   const engine = useEngine();
   // not st.inserts: plugin updates must not redraw the whole console
-  const native = useNative(useShallow((st) => ({ status: st.status, notice: st.notice, crashed: st.crashed, showPath: st.showPath, error: st.error })));
+  const native = useNative(useShallow((st) => ({ status: st.status, notice: st.notice, crashed: st.crashed, stalled: st.stalled, showPath: st.showPath, error: st.error })));
   const [starting, setStarting] = useState(false);
   const [err, setErr] = useState('');
   const s = useConsole();
@@ -427,6 +428,7 @@ export function App() {
 
   return (
     <div className="app">
+      {s.locked && <LockScreen />}
       <header className="topbar">
         <div className="tb-left">
           <WorkspaceSwitcher current={workspace} onChoose={chooseWorkspace} />
@@ -444,6 +446,16 @@ export function App() {
         {anySolo(s) && (
           <button className="solo-flash" onClick={() => s.dispatch({ type: 'solo.clear', args: {} })} title={soloInPlace(s) ? 'Solo (virtual soundcheck): only the soloed strips and their buses play in the mix. Click to clear.' : 'A channel or bus is soloed — the monitor is on the cue/PFL bus. Click to clear.'}>
             SOLO
+          </button>
+        )}
+        {s.safeMode && (
+          <button className="emergency-chip" onClick={() => s.dispatch({ type: 'plugins.safeMode', args: {} })} title="Safe mode: no plugins are loaded (the show keeps them and their settings). Click to load them again.">
+            SAFE MODE
+          </button>
+        )}
+        {s.pluginsBypassed && !s.safeMode && (
+          <button className="emergency-chip" onClick={() => s.dispatch({ type: 'plugins.bypassAll', args: {} })} title="Every plugin is bypassed. Click to put them back as they were.">
+            PLUGINS BYPASSED
           </button>
         )}
         {/* Record: transport and timecode (Live shows the scene in the show chip) */}
@@ -469,6 +481,17 @@ export function App() {
               <button className="menu-item" onClick={() => { save(); setShowOpen(false); }}>Save show</button>
               <button className="menu-item" onClick={() => { setShowOpen(false); EMBEDDED ? sendNative({ type: 'show.open' }) : fileRef.current?.click(); }}>{EMBEDDED ? 'Open show…' : 'Load show…'}</button>
               <button className="menu-item" title="Make a show from a Logic Pro project (replaces the current show)" onClick={() => { setShowOpen(false); EMBEDDED ? sendNative({ type: 'logic.open' }) : logicRef.current?.click(); }}>Import Logic project…</button>
+              <div className="ws-menu-title">Emergency</div>
+              <button className="menu-item" role="menuitemcheckbox" aria-checked={!!s.pluginsBypassed} title="Bypass every plugin at once (each plugin's own bypass is kept, and comes back when you turn this off). Assignable to a user key." onClick={() => s.dispatch({ type: 'plugins.bypassAll', args: {} })}>
+                {s.pluginsBypassed ? '✓ ' : ''}Bypass all plugins
+              </button>
+              <button className="menu-item" role="menuitemcheckbox" aria-checked={!!s.safeMode} title="Unload every plugin (the show keeps them and their settings). Use it when a plugin is crashing or hanging Merge. Assignable to a user key." onClick={() => s.dispatch({ type: 'plugins.safeMode', args: {} })}>
+                {s.safeMode ? '✓ ' : ''}Safe mode (no plugins)
+              </button>
+              <button className="menu-item" title="Lock the console: the screen, keys, MIDI and surfaces do nothing until you hold Unlock (or press a user key set to Lock / unlock)" onClick={() => { setShowOpen(false); s.dispatch({ type: 'console.lock', args: {} }); }}>
+                Lock console
+              </button>
+              <div className="ws-menu-title">File</div>
               <button
                 className={'menu-item' + (confirmNew ? ' danger' : '')}
                 title="Start from the default show (unsaved changes are lost)"
@@ -538,6 +561,22 @@ export function App() {
       {err && <div className="error-bar">Audio engine failed to start: {err}</div>}
       {native.notice && <div className="notice-bar">{native.notice}</div>}
       <MultitrackImport />
+      {native.stalled && (
+        <div className="error-bar crash-bar">
+          {native.stalled.plugin} on {native.stalled.strip} stalled the mixer.
+          <button
+            title="Switch this plugin off (kept in the show with its settings; turn it back on from its slot)"
+            onClick={() => {
+              const id = native.stalled!.slotId;
+              s.update((st) => setSlotOffline(st, id, true).state);
+              useNative.setState({ stalled: undefined, notice: `${native.stalled!.plugin} switched off. Its slot keeps its settings: turn it back on when you're ready.` });
+            }}
+          >
+            Switch it off
+          </button>
+          <button onClick={() => useNative.setState({ stalled: undefined })}>Dismiss</button>
+        </div>
+      )}
       {native.crashed && (
         <div className="error-bar crash-bar">
           Merge closed unexpectedly last time (usually a plugin).
@@ -546,6 +585,10 @@ export function App() {
             s.update((st) => ({ channels: st.channels.map((c) => ({ ...c, inserts: off(c.inserts) })), buses: st.buses.map((b) => ({ ...b, inserts: off(b.inserts) })), main: { ...st.main, inserts: off(st.main.inserts) } }));
             useNative.setState({ crashed: false, notice: 'Every plugin is bypassed: turn them back on one strip at a time to find the one that crashes' });
           }}>Bypass all plugins</button>
+          <button title="Unload every plugin until you turn safe mode off (the show keeps them)" onClick={() => {
+            if (!s.safeMode) s.dispatch({ type: 'plugins.safeMode', args: {} });
+            useNative.setState({ crashed: false, notice: 'Safe mode: no plugins are loaded. Click SAFE MODE in the top bar to load them again.' });
+          }}>Safe mode</button>
           <button onClick={() => useNative.setState({ crashed: false })}>Dismiss</button>
         </div>
       )}
@@ -559,6 +602,62 @@ export function App() {
         {tab === 'io' && <IOView />}
         {__MERGE_INTELLIGENCE__ && tab === 'intel' && <IntelligenceView />}
       </main>
+    </div>
+  );
+}
+
+/** Console lock: covers everything; unlock by holding the button for a second and a half. */
+function LockScreen() {
+  const [held, setHeld] = useState(0);
+  const timer = useRef<number | null>(null);
+  const stop = () => {
+    if (timer.current) window.clearInterval(timer.current);
+    timer.current = null;
+    setHeld(0);
+  };
+  const start = () => {
+    stop();
+    const t0 = performance.now();
+    timer.current = window.setInterval(() => {
+      const p = Math.min(1, (performance.now() - t0) / 1500);
+      setHeld(p);
+      if (p >= 1) {
+        stop();
+        useConsole.getState().dispatch({ type: 'console.lock', args: {} });
+      }
+    }, 30);
+  };
+  useEffect(() => {
+    // swallow every key while locked (user keys set to Lock / unlock still work via their hotkey)
+    const block = (e: KeyboardEvent) => {
+      const s = useConsole.getState();
+      const hk = eventToHotkey(e);
+      if (hk && s.userKeys.some((k) => k.hotkey === hk && k.actions.some((a) => a.type === 'console.lock'))) return;
+      e.stopPropagation();
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', block, true);
+    return () => {
+      window.removeEventListener('keydown', block, true);
+      stop();
+    };
+  }, []);
+  return (
+    <div className="lock-screen" role="dialog" aria-label="Console locked" onContextMenu={(e) => e.preventDefault()}>
+      <div className="lock-box">
+        <div className="lock-title">Console locked</div>
+        <div className="hint">Audio keeps running. Faders, keys, MIDI and surfaces do nothing until you unlock.</div>
+        <button
+          className="lock-hold"
+          onPointerDown={start}
+          onPointerUp={stop}
+          onPointerLeave={stop}
+          onPointerCancel={stop}
+          style={{ ['--held' as string]: `${Math.round(held * 100)}%` }}
+        >
+          Hold to unlock
+        </button>
+      </div>
     </div>
   );
 }

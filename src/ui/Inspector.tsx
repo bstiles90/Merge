@@ -11,7 +11,7 @@ import { routableBuses } from '../core/buses';
 import { useConsole } from '../core/store';
 import type { Channel, InsertSlot } from '../core/types';
 import { sendNative, useNative } from '../native/bridge';
-import { Knob, Toggle, parsePan } from './controls';
+import { ConfirmButton, Knob, Toggle, parsePan } from './controls';
 import { addPreset, applyPreset, deletePreset, makePreset, usePresets } from '../core/stripPresets';
 import { ChannelOutput, MonoStereoSwitch, SendRow, keyName, newInsert, replaceInsert, setInsertOffline, useSlotClicks } from './Strip';
 import { TallMeter } from './StripOverview';
@@ -113,7 +113,7 @@ function Rack({ ch }: { ch: Channel }) {
             <button className={'ins-lock' + (ins.recallSafe ? ' on' : '')} title="Recall safe" onClick={() => set(ch.inserts.map((x) => (x.id === ins.id ? { ...x, recallSafe: !x.recallSafe } : x)))}>
               {ins.recallSafe ? '🔒' : '🔓'}
             </button>
-            <button className="ins-x" title="Remove" onClick={() => set(ch.inserts.filter((x) => x.id !== ins.id))}>✕</button>
+            <ConfirmButton className="ins-x" ask="Remove?" title="Remove this plugin (its settings are lost)" onConfirm={() => set(ch.inserts.filter((x) => x.id !== ins.id))}>✕</ConfirmButton>
           </div>
         );
       })}

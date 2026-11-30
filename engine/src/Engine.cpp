@@ -386,8 +386,11 @@ void Engine::reportPerformance()
         // a channel's plugins stalled on a worker thread: it was left out and the mixer is back on one thread
         std::cout << "[mix] " << (stalled < kNumChannels ? "channel " + juce::String (stalled + 1) : "bus " + juce::String (stalled - kNumChannels + 1))
                   << " stalled on a worker thread (over "
-                  << juce::roundToInt (Mixer::kStallSeconds * 1000) << " ms): multi-core switched off" << std::endl;
-        send (obj ({ { "type", "mix.stalled" }, { "channel", stalled } }));
+                  << juce::roundToInt (Mixer::kStallSeconds * 1000) << " ms) in " << crash::describe (mix.stalledTag.text[0] ? &mix.stalledTag : nullptr)
+                  << ": multi-core switched off" << std::endl;
+        send (obj ({ { "type", "mix.stalled" }, { "channel", stalled },
+                     { "slotId", crash::slotOf (mix.stalledTag.text[0] ? &mix.stalledTag : nullptr) },
+                     { "plugin", crash::nameOf (mix.stalledTag.text[0] ? &mix.stalledTag : nullptr) } }));
     }
     int xruns = 0;
     if (auto* d = devices.getCurrentAudioDevice())

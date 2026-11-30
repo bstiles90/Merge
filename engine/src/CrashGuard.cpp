@@ -17,8 +17,10 @@ namespace merge::crash
 namespace
 {
 thread_local const Tag* tCurrent = nullptr;
-thread_local int tRole = 0; // 1 = audio thread, 2 = message thread
+thread_local int tRole = 0; // 1 = audio thread, 2 = message thread, 3 = mixer worker
+thread_local int tWorker = 0;
 std::atomic<const Tag*> gAudioTag { nullptr }, gMainTag { nullptr };
+std::atomic<const Tag*> gWorkerTags[kMaxWorkers] {};
 char gPath[2048] {};
 
 void writeCulpritTag (const Tag* t) noexcept
@@ -68,6 +70,18 @@ void enter (const Tag* t) noexcept
     tCurrent = t;
     if (tRole == 1) gAudioTag.store (t, std::memory_order_relaxed);
     else if (tRole == 2) gMainTag.store (t, std::memory_order_relaxed);
+    else if (tRole == 3) gWorkerTags[tWorker].store (t, std::memory_order_relaxed);
+}
+void markWorkerThread (int index) noexcept
+{
+    if (index < 0 || index >= kMaxWorkers) return;
+    tRole = 3;
+    tWorker = index;
+    gWorkerTags[index].store (tCurrent, std::memory_order_relaxed);
+}
+const Tag* workerTag (int index) noexcept
+{
+    return index >= 0 && index < kMaxWorkers ? gWorkerTags[index].load (std::memory_order_relaxed) : nullptr;
 }
 void markAudioThread() noexcept { tRole = 1; gAudioTag.store (tCurrent, std::memory_order_relaxed); }
 void markMainThread() noexcept { tRole = 2; gMainTag.store (tCurrent, std::memory_order_relaxed); }
@@ -85,6 +99,13 @@ juce::String nameOf (const Tag* t)
     if (t == nullptr) return {};
     const auto parts = juce::StringArray::fromTokens (juce::String::fromUTF8 (t->text).trim(), "\t", "");
     return parts.size() >= 3 ? parts[2] : juce::String();
+}
+
+juce::String slotOf (const Tag* t)
+{
+    if (t == nullptr) return {};
+    const auto parts = juce::StringArray::fromTokens (juce::String::fromUTF8 (t->text).trim(), "\t", "");
+    return parts.size() >= 2 ? parts[1] : juce::String();
 }
 
 juce::String describe (const Tag* t)

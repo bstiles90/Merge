@@ -5,7 +5,7 @@ import { createdBuses } from '../core/buses';
 import { newId } from '../core/defaults';
 import { useConsole } from '../core/store';
 import type { SceneScope } from '../core/types';
-import { Toggle } from './controls';
+import { ConfirmButton, Toggle } from './controls';
 import { Pager } from './Pager';
 
 const SCOPE_LABELS: Record<keyof SceneScope, string> = { channels: 'Channels', buses: 'Buses', main: 'Main LR', dcas: 'DCAs', muteGroups: 'Mute groups' };
@@ -65,15 +65,18 @@ export function ScenesView() {
                 </td>
                 <td>
                   <button className="go" onClick={() => s.dispatch({ type: 'scene.recall', args: { id: sc.id } })}>Recall</button>
-                  <button
-                    onClick={() => s.update((st) => ({ scenes: st.scenes.map((x) => (x.id === sc.id ? { ...x, snapshot: takeSnapshot(st) } : x)) }))}
+                  <ConfirmButton
+                    ask="Overwrite?"
                     title="Overwrite with the current mix"
+                    onConfirm={() => s.update((st) => ({ scenes: st.scenes.map((x) => (x.id === sc.id ? { ...x, snapshot: takeSnapshot(st) } : x)) }))}
                   >
                     Update
-                  </button>
+                  </ConfirmButton>
                   <button className="icon-btn" onClick={() => move(i, -1)}>↑</button>
                   <button className="icon-btn" onClick={() => move(i, 1)}>↓</button>
-                  <button className="icon-btn" onClick={() => s.update((st) => ({ scenes: st.scenes.filter((x) => x.id !== sc.id) }))}>✕</button>
+                  <ConfirmButton className="icon-btn" title="Delete scene" onConfirm={() => s.update((st) => ({ scenes: st.scenes.filter((x) => x.id !== sc.id) }))}>
+                    ✕
+                  </ConfirmButton>
                 </td>
               </tr>
             ))}

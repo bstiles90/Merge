@@ -122,6 +122,8 @@ interface NativeState {
   crashed?: boolean;
   /** the plugin blamed for that crash, until it's found in the show and switched off */
   crashedPlugin?: CrashedPlugin;
+  /** a plugin stalled a mixer worker: offer to switch it off */
+  stalled?: { slotId: string; plugin: string; strip: string };
   /** sequential plugin loading in progress */
   pluginLoad?: { done: number; total: number; name: string; strip: string };
   /** plugin GUI currently docked in the Merge window */
@@ -473,7 +475,11 @@ function onMessage(m: any) {
       const isBus = m.channel >= 64;
       const strip = isBus ? st.buses[m.channel - 64] : st.channels[m.channel];
       const what = strip?.name ? `"${strip.name}"` : isBus ? `bus ${m.channel - 63}` : `channel ${m.channel + 1}`;
-      useNative.setState({ notice: `Multi-core switched off: the plugins on ${what} stalled on a worker thread. It was left out while it was stuck; everything else kept playing. Turn multi-core back on in the engine menu to try again.` });
+      const plugin: string = m.plugin || '';
+      useNative.setState({
+        notice: `Multi-core switched off: ${plugin ? `${plugin} on ${what}` : `the plugins on ${what}`} stalled on a worker thread. It was left out while it was stuck; everything else kept playing. Turn multi-core back on in the engine menu to try again.`,
+        stalled: m.slotId ? { slotId: m.slotId, plugin: plugin || 'the plugin', strip: what } : undefined,
+      });
       break;
     }
     case 'intel.saved':

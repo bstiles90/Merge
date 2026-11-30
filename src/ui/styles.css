@@ -1316,3 +1316,11 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .pp-sc-label { font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--text-secondary); }
 /* a rack slot whose plugin is keyed from another strip */
 .rs-sc { flex: 0 0 auto; font-size: 7px; font-weight: 800; color: var(--accent); margin-left: 2px; }
+
+/* ---- Emergency state chips and console lock */
+.emergency-chip { background: var(--mute); border-color: var(--mute); color: #fff; font-weight: 700; letter-spacing: 0.06em; font-size: var(--fs-sm); white-space: nowrap; }
+.lock-screen { position: fixed; inset: 0; z-index: 10000; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; backdrop-filter: blur(2px); }
+.lock-box { background: var(--surface-2, #1c1c1f); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 24px 28px; max-width: 360px; display: flex; flex-direction: column; gap: 12px; text-align: center; }
+.lock-title { font-size: 18px; font-weight: 700; letter-spacing: 0.04em; }
+.lock-hold { position: relative; overflow: hidden; padding: 12px 16px; font-weight: 700; touch-action: none; user-select: none;
+  background: linear-gradient(to right, var(--accent, #3b82f6) var(--held, 0%), transparent var(--held, 0%)); }

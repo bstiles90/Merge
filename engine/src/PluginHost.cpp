@@ -694,6 +694,9 @@ bool PluginHost::syncInserts (const std::vector<InsertSpec>& specs)
         if (w == wanted.end() || w->second->pluginId != it->second.pluginId || w->second->strip != it->second.strip
             || w->second->channels != it->second.channels)
         {
+            // unloading (safe mode, switched off, removed): keep its latest settings in the show first
+            if (it->second.insert && it->second.insert->stateDirty.exchange (false))
+                send (obj ({ { "type", "insert.state" }, { "slotId", it->first }, { "state", getState (it->first) } }));
             if (it->first == dockedSlot) undock();
             it->second.editor.reset(); // editor must go before the instance (instance lives on in old plans briefly)
             if (w == wanted.end()) pendingStates.erase (it->first);
