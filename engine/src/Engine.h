@@ -109,6 +109,11 @@ private:
     void finishRecording (int clientId);
 
     juce::AudioDeviceManager devices;
+    // master clock (macOS): different input and output devices opened as one private aggregate,
+    // clocked by the chosen one. The real devices, the choice ("input" / "output" / ""), the
+    // aggregate's name while it's open, and how many of its outputs (the input device's) to skip.
+    juce::String clockIn, clockOut, clockMaster, clockAggregate;
+    std::atomic<int> clockOutOffset { 0 };
     Multitrack multitrack; // before mix: plans hold its open files, so mix must go first
     Mixer mix;
     PluginHost plugins;

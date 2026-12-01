@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#import <CoreAudio/CoreAudio.h>
 #include <juce_core/juce_core.h>
 #include <functional>
 #include <algorithm>
@@ -164,4 +165,104 @@ bool macAudioUnitIsIntelOnly (const juce::String& codes)
    #endif
 }
 
+
+// ======================================================================= master clock
+// Two different devices for input and output (e.g. SoundGrid in, the MacBook speakers out): instead
+// of bridging two free-running clocks (which slips: dropouts), Merge makes a private aggregate
+// device - the chosen device is the clock, macOS resamples the other with drift correction - and
+// opens that as one device. Private: only Merge sees it, and it's removed when Merge quits.
+static AudioObjectID gClockAggregate = 0;
+static const CFStringRef kMergeAggregateUID = CFSTR ("audio.merge.clock-aggregate");
+
+static juce::String cfToString (CFStringRef s)
+{
+    if (s == nullptr) return {};
+    return juce::String::fromCFString (s);
+}
+
+static std::vector<AudioObjectID> allDevices()
+{
+    AudioObjectPropertyAddress a { kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize (kAudioObjectSystemObject, &a, 0, nullptr, &size) != noErr || size == 0) return {};
+    std::vector<AudioObjectID> ids (size / sizeof (AudioObjectID));
+    if (AudioObjectGetPropertyData (kAudioObjectSystemObject, &a, 0, nullptr, &size, ids.data()) != noErr) return {};
+    ids.resize (size / sizeof (AudioObjectID));
+    return ids;
+}
+
+static juce::String deviceString (AudioObjectID dev, AudioObjectPropertySelector sel)
+{
+    AudioObjectPropertyAddress a { sel, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    CFStringRef s = nullptr;
+    UInt32 size = sizeof (s);
+    if (AudioObjectGetPropertyData (dev, &a, 0, nullptr, &size, &s) != noErr || s == nullptr) return {};
+    auto out = cfToString (s);
+    CFRelease (s);
+    return out;
+}
+
+static int deviceChannels (AudioObjectID dev, bool input)
+{
+    AudioObjectPropertyAddress a { kAudioDevicePropertyStreamConfiguration, input ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput, kAudioObjectPropertyElementMain };
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize (dev, &a, 0, nullptr, &size) != noErr || size == 0) return 0;
+    std::vector<char> buf (size);
+    auto* list = reinterpret_cast<AudioBufferList*> (buf.data());
+    if (AudioObjectGetPropertyData (dev, &a, 0, nullptr, &size, list) != noErr) return 0;
+    int n = 0;
+    for (UInt32 i = 0; i < list->mNumberBuffers; ++i) n += (int) list->mBuffers[i].mNumberChannels;
+    return n;
+}
+
+static NSString* ns (const juce::String& s) { return [NSString stringWithUTF8String: s.toRawUTF8()]; }
+
+static AudioObjectID deviceNamed (const juce::String& name)
+{
+    for (auto id : allDevices())
+        if (deviceString (id, kAudioObjectPropertyName) == name) return id;
+    return 0;
+}
+
+void macDestroyClockAggregate()
+{
+    if (gClockAggregate != 0) AudioHardwareDestroyAggregateDevice (gClockAggregate);
+    gClockAggregate = 0;
+    // one left by an earlier run that didn't quit cleanly
+    for (auto id : allDevices())
+        if (deviceString (id, kAudioDevicePropertyDeviceUID) == cfToString (kMergeAggregateUID)) AudioHardwareDestroyAggregateDevice (id);
+}
+
+/** Input and output devices as one, with `clockIsInput` choosing the clock. On success: the name
+    to open, and how many output channels of the input device come first (to skip). */
+bool macCreateClockAggregate (const juce::String& inName, const juce::String& outName, bool clockIsInput,
+                              juce::String& aggregateName, int& outputOffset, juce::String& error)
+{
+    macDestroyClockAggregate();
+    const auto inDev = deviceNamed (inName), outDev = deviceNamed (outName);
+    if (inDev == 0 || outDev == 0) { error = "can't find " + (inDev == 0 ? inName : outName); return false; }
+    const auto inUID = deviceString (inDev, kAudioDevicePropertyDeviceUID), outUID = deviceString (outDev, kAudioDevicePropertyDeviceUID);
+    if (inUID.isEmpty() || outUID.isEmpty()) { error = "no device ID"; return false; }
+    aggregateName = "Merge: " + inName + " + " + outName;
+    // input device first: its inputs are the aggregate's first inputs; its outputs come before the
+    // output device's, so Merge skips them (outputOffset)
+    NSDictionary* inSub = @{ @kAudioSubDeviceUIDKey: ns (inUID), @kAudioSubDeviceDriftCompensationKey: @(clockIsInput ? 0 : 1),
+                             @kAudioSubDeviceDriftCompensationQualityKey: @(kAudioSubDeviceDriftCompensationMaxQuality) };
+    NSDictionary* outSub = @{ @kAudioSubDeviceUIDKey: ns (outUID), @kAudioSubDeviceDriftCompensationKey: @(clockIsInput ? 1 : 0),
+                              @kAudioSubDeviceDriftCompensationQualityKey: @(kAudioSubDeviceDriftCompensationMaxQuality) };
+    NSDictionary* desc = @{ @kAudioAggregateDeviceNameKey: ns (aggregateName),
+                            @kAudioAggregateDeviceUIDKey: @"audio.merge.clock-aggregate",
+                            @kAudioAggregateDeviceIsPrivateKey: @1,
+                            @kAudioAggregateDeviceIsStackedKey: @0,
+                            @"master": ns (clockIsInput ? inUID : outUID),
+                            @kAudioAggregateDeviceSubDeviceListKey: @[ inSub, outSub ] };
+    AudioObjectID agg = 0;
+    const OSStatus err = AudioHardwareCreateAggregateDevice ((__bridge CFDictionaryRef) desc, &agg);
+    if (err != noErr || agg == 0) { error = "macOS refused the aggregate device (" + juce::String ((int) err) + ")"; return false; }
+    gClockAggregate = agg;
+    outputOffset = deviceChannels (inDev, false);
+    // the new device takes a moment to appear under its name
+    for (int i = 0; i < 40 && deviceNamed (aggregateName) == 0; ++i) juce::Thread::sleep (25);
+    return true;
+}
 } // namespace merge

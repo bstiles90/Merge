@@ -221,6 +221,9 @@ Engine::~Engine()
     ws.stop();
     devices.removeAudioCallback (this);
     devices.closeAudioDevice();
+   #if JUCE_MAC
+    if (clockAggregate.isNotEmpty()) macDestroyClockAggregate();
+   #endif
     virtualDevice.reset();
     mix.release();
 }
@@ -260,6 +263,12 @@ bool Engine::start (const Options& opt)
         if (err.isNotEmpty()) DBG ("Audio device: " << err);
         devices.addChangeListener (this);
         if (devices.getCurrentAudioDevice() != nullptr) devices.addAudioCallback (this);
+        // a master clock from last time: open the two devices as one again (the aggregate is private
+        // and doesn't outlive Merge)
+        clockMaster = engineSettings().getValue ("clockMaster");
+        const auto savedIn = engineSettings().getValue ("clockIn"), savedOut = engineSettings().getValue ("clockOut");
+        if ((clockMaster == "input" || clockMaster == "output") && savedIn.isNotEmpty() && savedOut.isNotEmpty() && savedIn != savedOut)
+            setDevice (obj ({ { "inputDevice", savedIn }, { "outputDevice", savedOut } }));
     }
     if (devices.getCurrentAudioDevice() == nullptr) startVirtual();
     startTimerHz (30);
@@ -321,9 +330,11 @@ void Engine::handleSoakMessage (int clientId, const juce::String& type, const ju
             soak.addEvent ("info", "device", d->getTypeName() + " / " + d->getName() + " at " + juce::String ((int) d->getCurrentSampleRate()) + " Hz, "
                                                 + juce::String (d->getCurrentBufferSizeSamples()) + " samples, " + juce::String (mix.getThreads()) + " mixer thread(s)");
             const auto setup = devices.getAudioDeviceSetup();
-            if (setup.inputDeviceName.isNotEmpty() && setup.outputDeviceName.isNotEmpty() && setup.inputDeviceName != setup.outputDeviceName)
+            if (clockAggregate.isNotEmpty())
+                soak.addEvent ("info", "clock", "Input " + clockIn + ", output " + clockOut + ", master clock " + (clockMaster == "input" ? clockIn : clockOut) + " (macOS keeps the other in step)");
+            else if (setup.inputDeviceName.isNotEmpty() && setup.outputDeviceName.isNotEmpty() && setup.inputDeviceName != setup.outputDeviceName)
                 soak.addEvent ("warning", "device-mix", "Input (" + setup.inputDeviceName + ") and output (" + setup.outputDeviceName
-                                                         + ") are different devices: their clocks drift apart, which causes dropouts. For a playback test set the input to None, or use one interface for both.");
+                                                         + ") are different devices with no master clock: their clocks drift apart, which causes dropouts the device doesn't report (this report under-counts them). Set a master clock on the I/O page, or use one interface for both.");
         }
     }
     else if (type == "soak.stop") soak.stop();
@@ -362,6 +373,12 @@ void Engine::handleSoakMessage (int clientId, const juce::String& type, const ju
     }
     send (obj ({ { "type", "soak.status" }, { "status", soak.status() } }), clientId);
 }
+
+#if JUCE_MAC
+bool macCreateClockAggregate (const juce::String& inName, const juce::String& outName, bool clockIsInput,
+                              juce::String& aggregateName, int& outputOffset, juce::String& error); // MacSupport.mm
+void macDestroyClockAggregate();
+#endif
 
 juce::var Engine::applyOsc()
 {
@@ -419,7 +436,8 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* d)
     mix.setWorkgroup (d->getWorkgroup()); // macOS: worker threads join the device's audio workgroup
     perfLastXruns = -1;
     mix.prepare (d->getCurrentSampleRate(), d->getCurrentBufferSizeSamples(),
-                 d->getActiveInputChannels().countNumberOfSetBits(), d->getActiveOutputChannels().countNumberOfSetBits());
+                 d->getActiveInputChannels().countNumberOfSetBits(),
+                 juce::jmax (0, d->getActiveOutputChannels().countNumberOfSetBits() - clockOutOffset.load())); // the aggregate's skipped outputs aren't Merge's
     // every device start (including a switch of input or output device): each plugin is reset and
     // prepared again before the new device's first block, even if the rate and block size are unchanged
     std::cout << "[device] starting " << d->getName() << " at " << (int) d->getCurrentSampleRate() << " Hz / "
@@ -445,6 +463,13 @@ void Engine::audioDeviceStopped()
 void Engine::audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* out, int numOut, int n,
                                                const juce::AudioIODeviceCallbackContext&)
 {
+    // master clock aggregate: the input device's outputs come first; Merge's outputs start after them
+    if (const int skip = clockOutOffset.load (std::memory_order_relaxed); skip > 0)
+    {
+        for (int c = 0; c < juce::jmin (skip, numOut); ++c) if (out[c] != nullptr) juce::FloatVectorOperations::clear (out[c], n);
+        out += juce::jmin (skip, numOut);
+        numOut = juce::jmax (0, numOut - skip);
+    }
     const auto t0 = juce::Time::getHighResolutionTicks();
     crash::markAudioThread(); // the device may change its audio thread: cheap, so every block
     audioBusySinceMs.store (juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
@@ -1212,8 +1237,8 @@ juce::var Engine::deviceInfo()
     {
         t->scanForDevices();
         juce::Array<juce::var> ins, outs;
-        for (auto& n : t->getDeviceNames (true)) ins.add (n);
-        for (auto& n : t->getDeviceNames (false)) outs.add (n);
+        for (auto& n : t->getDeviceNames (true)) if (! n.startsWith ("Merge: ")) ins.add (n);  // not our own aggregate
+        for (auto& n : t->getDeviceNames (false)) if (! n.startsWith ("Merge: ")) outs.add (n);
         types.add (obj ({ { "name", t->getTypeName() }, { "inputs", ins }, { "outputs", outs } }));
     }
     auto* o = new juce::DynamicObject();
@@ -1225,13 +1250,18 @@ juce::var Engine::deviceInfo()
         devices.getAudioDeviceSetup (setup);
         juce::Array<juce::var> inNames, outNames, rates, sizes;
         for (auto& n : d->getInputChannelNames()) inNames.add (n);
-        for (auto& n : d->getOutputChannelNames()) outNames.add (n);
+        {
+            const auto names = d->getOutputChannelNames();
+            for (int i = juce::jmin (clockOutOffset.load(), names.size()); i < names.size(); ++i) outNames.add (names[i]);
+        }
         for (auto r : d->getAvailableSampleRates()) rates.add (r);
         for (auto b : d->getAvailableBufferSizes()) sizes.add (b);
         o->setProperty ("virtual", false);
         o->setProperty ("deviceType", d->getTypeName());
-        o->setProperty ("inputDevice", setup.inputDeviceName);
-        o->setProperty ("outputDevice", setup.outputDeviceName);
+        o->setProperty ("inputDevice", clockAggregate.isNotEmpty() ? clockIn : setup.inputDeviceName);
+        o->setProperty ("outputDevice", clockAggregate.isNotEmpty() ? clockOut : setup.outputDeviceName);
+        o->setProperty ("masterClock", clockMaster);
+        o->setProperty ("clockActive", clockAggregate.isNotEmpty());
         o->setProperty ("sampleRate", d->getCurrentSampleRate());
         o->setProperty ("bufferSize", d->getCurrentBufferSizeSamples());
         o->setProperty ("latencyMs", 1000.0 * (d->getInputLatencyInSamples() + d->getOutputLatencyInSamples() + d->getCurrentBufferSizeSamples()) / d->getCurrentSampleRate());
@@ -1257,15 +1287,55 @@ void Engine::setDevice (const juce::var& msg)
         devices.setCurrentAudioDeviceType (msg["deviceType"].toString(), true);
     juce::AudioDeviceManager::AudioDeviceSetup setup;
     devices.getAudioDeviceSetup (setup);
-    if (msg.hasProperty ("inputDevice")) setup.inputDeviceName = msg["inputDevice"].toString();
-    if (msg.hasProperty ("outputDevice")) setup.outputDeviceName = msg["outputDevice"].toString();
+    // the real devices (behind the aggregate, if one is open)
+    juce::String inName = clockAggregate.isNotEmpty() ? clockIn : setup.inputDeviceName;
+    juce::String outName = clockAggregate.isNotEmpty() ? clockOut : setup.outputDeviceName;
+    if (msg.hasProperty ("inputDevice")) inName = msg["inputDevice"].toString();
+    if (msg.hasProperty ("outputDevice")) outName = msg["outputDevice"].toString();
+    if (msg.hasProperty ("masterClock")) clockMaster = msg["masterClock"].toString();
+    setup.inputDeviceName = inName;
+    setup.outputDeviceName = outName;
+    clockIn = inName;
+    clockOut = outName;
+    clockOutOffset = 0;
+    const bool wasAggregate = clockAggregate.isNotEmpty();
+    clockAggregate = {};
+   #if JUCE_MAC
+    if (wasAggregate) devices.closeAudioDevice(); // the old aggregate goes away with the device that used it
+    const bool wantClock = devices.getCurrentAudioDeviceType() == "CoreAudio" && inName.isNotEmpty() && outName.isNotEmpty() && inName != outName
+                           && (clockMaster == "input" || clockMaster == "output");
+    if (wantClock)
+    {
+        juce::String agg, why;
+        int offset = 0;
+        if (macCreateClockAggregate (inName, outName, clockMaster == "input", agg, offset, why))
+        {
+            clockAggregate = agg;
+            clockOutOffset = offset;
+            setup.inputDeviceName = setup.outputDeviceName = agg;
+            if (auto* t = devices.getCurrentDeviceTypeObject()) t->scanForDevices();
+            std::cout << "[device] master clock: " << (clockMaster == "input" ? inName : outName) << " (" << agg << ", skipping " << offset << " output(s))" << std::endl;
+        }
+        else
+        {
+            std::cout << "[device] master clock: couldn't join " << inName << " and " << outName << ": " << why << std::endl;
+            send (obj ({ { "type", "error" }, { "message", "Master clock: couldn't join the two devices (" + why + "). They're bridged without one." } }));
+        }
+    }
+    else if (wasAggregate)
+        macDestroyClockAggregate();
+   #endif
+    engineSettings().setValue ("clockIn", clockIn);
+    engineSettings().setValue ("clockOut", clockOut);
+    engineSettings().setValue ("clockMaster", clockMaster);
+    engineSettings().saveIfNeeded();
     if (msg.hasProperty ("sampleRate")) setup.sampleRate = (double) msg["sampleRate"];
     if (msg.hasProperty ("bufferSize")) setup.bufferSize = (int) msg["bufferSize"];
     setup.useDefaultInputChannels = setup.useDefaultOutputChannels = false;
     setup.inputChannels.clear();
     setup.outputChannels.clear();
     setup.inputChannels.setRange (0, 64, true);
-    setup.outputChannels.setRange (0, 64, true);
+    setup.outputChannels.setRange (0, 64 + clockOutOffset.load(), true);
     const auto err = devices.setAudioDeviceSetup (setup, true);
     if (devices.getCurrentAudioDevice() && ! devices.getCurrentAudioDevice()->isPlaying()) devices.addAudioCallback (this);
     else if (devices.getCurrentAudioDevice()) { devices.removeAudioCallback (this); devices.addAudioCallback (this); }

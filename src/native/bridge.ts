@@ -59,6 +59,10 @@ export interface NativeDevice {
   deviceType?: string;
   inputDevice?: string;
   outputDevice?: string;
+  /** different input and output devices (macOS): which one is the clock ('' = bridged without one) */
+  masterClock?: string;
+  /** the two devices are open as one, clocked by the master */
+  clockActive?: boolean;
   sampleRate: number;
   bufferSize: number;
   latencyMs?: number;

@@ -76,6 +76,16 @@ export function NativePanel() {
               <option value="">None</option>
               {type?.outputs.map((x) => <option key={x} value={x}>{x}</option>)}
             </select>
+            {d.deviceType === 'CoreAudio' && !!d.inputDevice && !!d.outputDevice && d.inputDevice !== d.outputDevice && (
+              <>
+                <label title="Two devices run on two clocks. Pick the one that sets the timing; macOS keeps the other in step (drift correction), so nothing slips.">Master clock</label>
+                <select value={d.masterClock ?? ''} onChange={(e) => setDevice({ masterClock: e.target.value })}>
+                  <option value="input">{d.inputDevice} (input)</option>
+                  <option value="output">{d.outputDevice} (output)</option>
+                  <option value="">None (bridged, can drop out)</option>
+                </select>
+              </>
+            )}
             <label>Sample rate</label>
             <select value={d.sampleRate} onChange={(e) => setDevice({ sampleRate: Number(e.target.value) })}>
               {(d.sampleRates?.length ? d.sampleRates : [d.sampleRate]).map((r) => <option key={r} value={r}>{r} Hz</option>)}
