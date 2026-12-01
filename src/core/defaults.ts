@@ -232,6 +232,9 @@ export function defaultState(): ConsoleState {
     loudnessTarget: -11,
     truePeakCeiling: -1,
     meterYellowDb: -10,
+    // every saved / read setting must be listed here: state is copied field by field from these keys
+    meterPoint: 1,
+    showUnusedChannels: false,
     pluginsBypassed: false,
     safeMode: false,
     locked: false,

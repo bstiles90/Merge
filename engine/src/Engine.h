@@ -84,6 +84,8 @@ private:
     void sendQueuedPieces();
     juce::var deviceInfo();
     void setDevice (const juce::var& msg);
+    bool restoreSavedDevice();
+    double restoreUntilMs = 0, nextRestoreMs = 0; // startup: keep trying the saved devices (they can appear late)
     void startVirtual();
     void handleShowMessage (int clientId, const juce::String& type, const juce::var& msg);
     juce::File showFolder() const;

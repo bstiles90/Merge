@@ -146,3 +146,19 @@ describe('show files', () => {
     expect(back.channels[0].faderDb).toBe(-12);
   });
 });
+
+describe('DCAs control level and mute (what the engine gets)', () => {
+  it('a DCA fader offsets its channels; a DCA mute silences them', async () => {
+    const { buildMixPlan } = await import('./plan');
+    const { dbToGain } = await import('./mix');
+    let s = defaultState();
+    s = { ...s, channels: s.channels.map((c) => (c.id === 'ch1' ? { ...c, faderDb: 0, dcas: ['dca1'], mute: false, muteGroups: [] } : c)) };
+    const post = (st: typeof s) => buildMixPlan(st).channels[0].post;
+    const unity = post(s);
+    expect(unity).toBeGreaterThan(0);
+    s = runAction(s, { type: 'dca.fader.set', args: { id: 'dca1', db: -10 } });
+    expect(post(s)).toBeCloseTo(unity * dbToGain(-10), 4);
+    s = runAction(s, { type: 'dca.mute.toggle', args: { id: 'dca1' } });
+    expect(post(s)).toBe(0);
+  });
+});

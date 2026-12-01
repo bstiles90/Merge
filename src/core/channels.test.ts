@@ -59,3 +59,18 @@ describe('48 buses and 16 DCAs, always', () => {
     expect(opened.dcas.map((d) => d.id)).toEqual(Array.from({ length: 16 }, (_, i) => `dca${i + 1}`));
   });
 });
+
+describe('settings survive the state copy', () => {
+  it('meter point and show-unused are kept, saved and reach the engine plan', async () => {
+    const { stateOnly } = await import('./store');
+    const { buildMixPlan } = await import('./plan');
+    const s = { ...defaultState(), meterPoint: 3 as const, showUnusedChannels: true };
+    const copied = stateOnly(s);
+    expect(copied.meterPoint).toBe(3);
+    expect(copied.showUnusedChannels).toBe(true);
+    expect(buildMixPlan(copied).meterPoint).toBe(3);
+    const reopened = parseShow(serializeShow(copied));
+    expect(reopened.meterPoint).toBe(3);
+    expect(reopened.showUnusedChannels).toBe(true);
+  });
+});

@@ -9,11 +9,16 @@ export function Fader({
   onChange,
   color,
   height = 220,
+  ghostDb,
+  ghostTitle,
 }: {
   db: number;
   onChange: (db: number) => void;
   color?: string;
   height?: number;
+  /** where the channel effectively sits after its DCAs (LV1-style ghost cap); shown when it differs */
+  ghostDb?: number;
+  ghostTitle?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const pos = faderDbToPos(db);
@@ -62,6 +67,9 @@ export function Fader({
           <span>{m > 0 ? `+${m}` : m}</span>
         </div>
       ))}
+      {ghostDb !== undefined && Math.abs(faderDbToPos(ghostDb) - pos) > 0.004 && (
+        <div className="fader-ghost" style={{ top: (1 - faderDbToPos(ghostDb)) * travel, height: capHeight }} title={ghostTitle ?? `With its DCAs: ${formatDb(ghostDb)} dB`} />
+      )}
       <div className="fader-cap" style={{ top: (1 - pos) * travel, height: capHeight, borderTopColor: color, cursor: 'grab' }} />
     </div>
   );

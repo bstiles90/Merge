@@ -1529,3 +1529,9 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 /* show / hide unused channels (routing, scenes scope, recall safes) */
 .unused-toggle { flex: 0 0 auto; margin-left: auto; margin-right: 8px; padding: 3px 10px; font-size: var(--fs-sm); color: var(--text-secondary); background: transparent; border: 1px solid var(--border); border-radius: 999px; white-space: nowrap; }
 .unused-toggle:hover, .unused-toggle.on { color: var(--text-primary); background: var(--surface-control); }
+/* LV1-style ghost cap: where a channel really sits after its DCAs (only when a DCA isn't at unity) */
+.fader-ghost { position: absolute; left: 50%; transform: translateX(-50%); width: 30px; box-sizing: border-box; border: 1.5px dashed rgba(255, 255, 255, 0.55); border-radius: 4px; background: rgba(255, 255, 255, 0.06); pointer-events: none; z-index: 1; }
+.fader-ghost::after { content: ''; position: absolute; left: 3px; right: 3px; top: 50%; border-top: 1.5px solid rgba(255, 255, 255, 0.55); }
+/* routing column names wrap (up to 3 lines) instead of ending in "…"; the full name is the tooltip */
+.rg-col-head { min-width: 58px; max-width: 80px; }
+.rg-col-label { white-space: normal; overflow-wrap: break-word; word-break: normal; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.15; font-size: 11px; }

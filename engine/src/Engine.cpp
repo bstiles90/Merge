@@ -272,9 +272,14 @@ bool Engine::start (const Options& opt)
         // a master clock from last time: open the two devices as one again (the aggregate is private
         // and doesn't outlive Merge)
         clockMaster = engineSettings().getValue ("clockMaster");
-        const auto savedIn = engineSettings().getValue ("clockIn"), savedOut = engineSettings().getValue ("clockOut");
-        if ((clockMaster == "input" || clockMaster == "output") && savedIn.isNotEmpty() && savedOut.isNotEmpty() && savedIn != savedOut)
-            setDevice (obj ({ { "inputDevice", savedIn }, { "outputDevice", savedOut } }));
+        // the saved devices (and master clock), now if they're there; an interface whose driver comes
+        // up after Merge (SoundGrid, a USB box being powered on) is retried for a while from the timer
+        if (! restoreSavedDevice())
+        {
+            restoreUntilMs = juce::Time::getMillisecondCounterHiRes() + 30000.0;
+            nextRestoreMs = juce::Time::getMillisecondCounterHiRes() + 1000.0;
+            std::cout << "[device] saved devices aren't ready yet: retrying for 30 s" << std::endl;
+        }
     }
     if (devices.getCurrentAudioDevice() == nullptr) startVirtual();
     startTimerHz (30);
@@ -282,6 +287,42 @@ bool Engine::start (const Options& opt)
     for (int p = opt.port; p < opt.port + 10; ++p)
         if (ws.start (p)) return true;
     return false;
+}
+
+bool Engine::restoreSavedDevice()
+{
+    auto saved = juce::parseXML (settingsFile);
+    juce::String type = saved ? saved->getStringAttribute ("deviceType") : juce::String();
+    juce::String wantIn = saved ? saved->getStringAttribute ("audioInputDeviceName") : juce::String();
+    juce::String wantOut = saved ? saved->getStringAttribute ("audioOutputDeviceName") : juce::String();
+    const bool wantClock = clockMaster == "input" || clockMaster == "output";
+    if (wantClock)
+    {
+        const auto ci = engineSettings().getValue ("clockIn"), co = engineSettings().getValue ("clockOut");
+        if (ci.isNotEmpty() && co.isNotEmpty() && ci != co) { wantIn = ci; wantOut = co; }
+    }
+    if (wantIn.isEmpty() && wantOut.isEmpty()) return true; // nothing saved: whatever opened is right
+    if (type.isNotEmpty() && type != devices.getCurrentAudioDeviceType()) devices.setCurrentAudioDeviceType (type, true);
+    // already open as saved?
+    juce::AudioDeviceManager::AudioDeviceSetup setup;
+    devices.getAudioDeviceSetup (setup);
+    const auto curIn = clockAggregate.isNotEmpty() ? clockIn : setup.inputDeviceName;
+    const auto curOut = clockAggregate.isNotEmpty() ? clockOut : setup.outputDeviceName;
+    const bool clockOk = ! wantClock || wantIn == wantOut || clockAggregate.isNotEmpty();
+    if (devices.getCurrentAudioDevice() != nullptr && (wantIn.isEmpty() || curIn == wantIn) && (wantOut.isEmpty() || curOut == wantOut) && clockOk)
+        return true;
+    // only try once both are actually there (no error popping up every second while a driver loads)
+    auto* t = devices.getCurrentDeviceTypeObject();
+    if (t == nullptr) return false;
+    t->scanForDevices();
+    if ((wantIn.isNotEmpty() && ! t->getDeviceNames (true).contains (wantIn)) || (wantOut.isNotEmpty() && ! t->getDeviceNames (false).contains (wantOut)))
+        return false;
+    auto msg = obj ({ { "inputDevice", wantIn }, { "outputDevice", wantOut } });
+    if (saved && saved->hasAttribute ("audioDeviceRate")) msg.getDynamicObject()->setProperty ("sampleRate", saved->getDoubleAttribute ("audioDeviceRate"));
+    if (saved && saved->hasAttribute ("audioDeviceBufferSize")) msg.getDynamicObject()->setProperty ("bufferSize", saved->getIntAttribute ("audioDeviceBufferSize"));
+    std::cout << "[device] opening the saved devices: " << wantIn << " -> " << wantOut << std::endl;
+    setDevice (msg);
+    return devices.getCurrentAudioDevice() != nullptr && (! wantClock || wantIn == wantOut || clockAggregate.isNotEmpty());
 }
 
 void Engine::startVirtual()
@@ -650,7 +691,16 @@ void Engine::reportPerformance()
 
 void Engine::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    if (auto xml = devices.createStateXml()) xml->writeTo (settingsFile);
+    if (auto xml = devices.createStateXml())
+    {
+        // a master clock's aggregate is private and gone next launch: save the two real devices
+        if (clockAggregate.isNotEmpty())
+        {
+            xml->setAttribute ("audioInputDeviceName", clockIn);
+            xml->setAttribute ("audioOutputDeviceName", clockOut);
+        }
+        xml->writeTo (settingsFile);
+    }
     if (devices.getCurrentAudioDevice() == nullptr) startVirtual();
     // plugin instances were prepared for the old rate/block: rebuild them from the last plan
     send (deviceInfo());
@@ -768,7 +818,7 @@ void Engine::handleMessage (int clientId, const juce::String& text)
         };
         midi.use (strings (msg["inputs"]), strings (msg["outputs"]));
     }
-    else if (type == "device.set") setDevice (msg);
+    else if (type == "device.set") { restoreUntilMs = 0; setDevice (msg); }
     else if (type == "loudness.reset") mix.loudness.reset();
     else if (type == "engine.multicore") setMulticore ((bool) msg["on"]);
     else if (type == "osc.config")
@@ -1313,7 +1363,14 @@ void Engine::setDevice (const juce::var& msg)
             clockAggregate = agg;
             clockOutOffset = offset;
             setup.inputDeviceName = setup.outputDeviceName = agg;
-            if (auto* t = devices.getCurrentDeviceTypeObject()) t->scanForDevices();
+            // macOS publishes a new aggregate a moment later: opening it before it's listed fails
+            if (auto* t = devices.getCurrentDeviceTypeObject())
+                for (int tries = 0; tries < 30; ++tries)
+                {
+                    t->scanForDevices();
+                    if (t->getDeviceNames (false).contains (agg)) break;
+                    juce::Thread::sleep (100);
+                }
             std::cout << "[device] master clock: " << (clockMaster == "input" ? inName : outName) << " (" << agg << ", skipping " << offset << " output(s))" << std::endl;
         }
         else
@@ -1361,6 +1418,16 @@ void Engine::timerCallback()
     sendQueuedPieces();
     mix.collectGarbage();
     if (++perfTick >= 30) { perfTick = 0; reportPerformance(); } // the timer runs at 30 Hz
+    if (restoreUntilMs > 0)
+    {
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (now > restoreUntilMs) { restoreUntilMs = 0; std::cout << "[device] gave up waiting for the saved devices" << std::endl; }
+        else if (now >= nextRestoreMs)
+        {
+            nextRestoreMs = now + 1000.0;
+            if (restoreSavedDevice()) { restoreUntilMs = 0; soak.addEvent ("info", "device", "Saved audio devices opened (they appeared after Merge started)"); }
+        }
+    }
     if (ws.numClients() == 0 && ! extraSink) return;
     juce::Array<juce::var> chans, buses;
     for (int c = 0; c < kNumChannels; ++c)
