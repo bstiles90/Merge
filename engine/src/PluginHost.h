@@ -43,6 +43,8 @@ public:
     std::atomic<bool> bypass { false };
     /** time spent in the plugin's processBlock (high-resolution ticks), taken by PluginHost::heaviest */
     std::atomic<juce::int64> cpuTicks { 0 };
+    /** recent cost of one block (ticks, smoothed): the mixer hands out its most expensive strips first */
+    std::atomic<float> recentTicks { 0.0f };
     std::atomic<bool> paramsDirty { false };
     std::atomic<bool> stateDirty { false };
     std::unique_ptr<std::atomic<bool>[]> paramDirty;

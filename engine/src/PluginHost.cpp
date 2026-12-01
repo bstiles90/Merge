@@ -245,7 +245,9 @@ void HostedInsert::process (float* const* chans, int numChans, int n, const floa
         const crash::Scope blame (&renderTag); // a crash in here names this plugin
         const auto t0 = juce::Time::getHighResolutionTicks();
         instance->processBlock (view, midi);
-        cpuTicks.fetch_add (juce::Time::getHighResolutionTicks() - t0, std::memory_order_relaxed);
+        const auto dt = juce::Time::getHighResolutionTicks() - t0;
+        cpuTicks.fetch_add (dt, std::memory_order_relaxed);
+        recentTicks.store (recentTicks.load (std::memory_order_relaxed) * 0.9f + (float) dt * 0.1f, std::memory_order_relaxed);
     }
 
     if (numChans == 1 && mainChannels > 1)

@@ -355,9 +355,14 @@ void Engine::soakSecond (double avg, double peak, int blocks, int late, int xrun
     // timestamped warnings and errors: once per episode, not once a second
     if (late > 0) soak.addEvent ("warning", "late", juce::String (late) + " audio block(s) over their time budget (peak load " + juce::String (juce::roundToInt (peak * 100)) + "%)");
     if (xruns > 0)
+        // macOS needs headroom on its audio thread: a block that takes most of the buffer time
+        // can make the device drop out even though it finished "in time"
         soak.addEvent ("error", "xrun", juce::String (xruns) + " dropout(s) reported by the audio device"
-                                            + (late == 0 && peak < 1.0 ? " while Merge's own processing was within its time (peak " + juce::String (juce::roundToInt (peak * 100)) + "%): the device or system, not the mix"
-                                                                       : juce::String (" with Merge over its time budget")));
+                                            + (late == 0 && peak < SoakRecorder::kHeadroomLoad
+                                                   ? " while Merge's processing had headroom (peak " + juce::String (juce::roundToInt (peak * 100)) + "%): the device or system, not the mix"
+                                               : late == 0 && peak < 1.0
+                                                   ? " with Merge's processing close to its limit (peak " + juce::String (juce::roundToInt (peak * 100)) + "% of the buffer; the device needs headroom): too much load for this buffer size"
+                                                   : juce::String (" with Merge over its time budget")));
     if (disk > 0) soak.addEvent ("warning", "disk", juce::String (disk) + " playback read(s) missed (disk too slow)");
     if (noAudio != soakWasNoAudio) soak.addEvent (noAudio ? "error" : "info", noAudio ? "no-audio" : "audio-back", noAudio ? "The audio device stopped asking for audio" : "The audio device is delivering audio again");
     if ((stuckMs > 0) != soakWasStuck)

@@ -1080,6 +1080,80 @@ void testPluginHosting (const juce::String& pluginPath)
                 std::cout << "  (one CPU: " << bdetail << ")" << std::endl;
         }
 
+        // many keyed plugins (Trackspacer on every music channel, keyed from the hosts): one round
+        // with each keyed strip waiting only for its own key source; the mix must still match one
+        // thread exactly
+        {
+            setEnv ("MERGE_TEST_PLUGIN_BURN_US", "1000");
+            juce::String kchans;
+            for (int i = 0; i < 16; ++i)
+            {
+                const juce::String sc = i >= 8 ? ",\"sc\":{\"src\":\"ch" + juce::String (i - 7) + "\",\"post\":false}" : juce::String();
+                kchans << (i ? "," : "") << "{\"src\":{\"kind\":\"tone\",\"freq\":" << (150 + 41 * i) << "},\"gain\":0.4,\"inserts\":[{\"id\":\"kburn" << i
+                       << "\",\"pluginId\":\"" << pluginId << "\",\"bypass\":false" << sc << "}],\"pan\":0,\"post\":1,\"main\":1,\"sends\":[],\"cue\":0}";
+            }
+            const auto kplan = juce::JSON::parse ("{\"channels\":[" + kchans + "],\"buses\":[],\"main\":{\"out\":1,\"inserts\":[]},"
+                                                  "\"monitor\":{\"source\":\"main\",\"gain\":1},\"outputs\":[{\"src\":\"main\",\"side\":0},{\"src\":\"main\",\"side\":1}]}");
+            e.handleMessage (0, planMsg (kplan));
+            for (int i = 0; i < 1000 && e.host().numLoading() > 0; ++i) pump (5);
+            e.handleMessage (0, planMsg (kplan));
+            pump (50);
+            auto renderKeyed = [&] (int threads, std::vector<float>& outL) {
+                e.mixer().setThreads (threads);
+                e.mixer().prepare (kSr, kBlock, 0, 4);
+                e.handleMessage (0, planMsg (kplan));
+                pump (20);
+                juce::AudioBuffer<float> out (4, kBlock);
+                for (int b = 0; b < 5; ++b) e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
+                outL.clear();
+                for (int b = 0; b < 15; ++b)
+                {
+                    e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
+                    outL.insert (outL.end(), out.getReadPointer (0), out.getReadPointer (0) + kBlock);
+                }
+            };
+            std::vector<float> one, many, again;
+            renderKeyed (1, one); // warm-up: gains glide from the last test's plan to this one's
+            renderKeyed (1, one);
+            renderKeyed (1, again);
+            renderKeyed (juce::jmax (2, cores), many);
+            float level = 0;
+            for (float v : one) level = juce::jmax (level, std::abs (v));
+            e.mixer().setThreads (1);
+            e.mixer().prepare (kSr, kBlock, 0, 4);
+            setEnv ("MERGE_TEST_PLUGIN_BURN_US", nullptr);
+            // the heaviest rack goes to a core first (channel 12 here: six plugins against one)
+            {
+                juce::String hchans;
+                for (int i = 0; i < 13; ++i)
+                {
+                    juce::String ins;
+                    for (int k = 0; k < (i == 11 ? 6 : 1); ++k)
+                        ins << (k ? "," : "") << "{\"id\":\"lpt" << i << "_" << k << "\",\"pluginId\":\"" << pluginId << "\",\"bypass\":false}";
+                    hchans << (i ? "," : "") << "{\"src\":{\"kind\":\"tone\",\"freq\":300},\"gain\":0.4,\"inserts\":[" << ins << "],\"pan\":0,\"post\":1,\"main\":1,\"sends\":[],\"cue\":0}";
+                }
+                const auto hplan = juce::JSON::parse ("{\"channels\":[" + hchans + "],\"buses\":[],\"main\":{\"out\":1,\"inserts\":[]},"
+                                                      "\"monitor\":{\"source\":\"main\",\"gain\":1},\"outputs\":[{\"src\":\"main\",\"side\":0},{\"src\":\"main\",\"side\":1}]}");
+                setEnv ("MERGE_TEST_PLUGIN_BURN_US", "300");
+                e.handleMessage (0, planMsg (hplan));
+                for (int i = 0; i < 1000 && e.host().numLoading() > 0; ++i) pump (5);
+                e.handleMessage (0, planMsg (hplan));
+                pump (50);
+                e.mixer().setThreads (juce::jmax (2, cores));
+                e.mixer().prepare (kSr, kBlock, 0, 4);
+                e.handleMessage (0, planMsg (hplan));
+                pump (20);
+                juce::AudioBuffer<float> out (4, kBlock);
+                for (int b = 0; b < 40; ++b) e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 4, kBlock);
+                const int first = e.mixer().firstHandedOut();
+                e.mixer().setThreads (1);
+                e.mixer().prepare (kSr, kBlock, 0, 4);
+                setEnv ("MERGE_TEST_PLUGIN_BURN_US", nullptr);
+                check (first == 11, "the most expensive rack is handed to a core first (no core left waiting on it at the end)", "channel " + juce::String (first + 1));
+            }
+            check (one == many && one == again && level > 0.01f, "8 plugins keyed from 8 other channels: several threads give exactly the one-thread mix", juce::String (level, 3));
+        }
+
         // sidechain: channel 2 (no source of its own) carries the test plugin keyed from channel 1,
         // which isn't in the mix: what comes out is channel 1's key (pre fader, then post fader),
         // nothing without the key; a bus plugin keyed from a channel works the same way

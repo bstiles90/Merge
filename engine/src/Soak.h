@@ -31,6 +31,9 @@ struct LoadHistogram
 class SoakRecorder
 {
 public:
+    /** Above this share of the buffer time a block leaves the device too little headroom: a dropout
+        then counts against the load, not the device (the same line as the DSP-load check). */
+    static constexpr double kHeadroomLoad = 0.85;
     struct Sample
     {
         double avg = 0, peak = 0, pathShare = 0, memoryMB = -1;

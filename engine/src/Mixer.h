@@ -114,6 +114,8 @@ public:
     static constexpr int kMaxThreads = 24; // the audio thread + up to 23 workers
     void setThreads (int numThreads) { wantedThreads = juce::jlimit (1, kMaxThreads, numThreads); }
     int getThreads() const noexcept;
+    /** Diagnostics / tests: the strip handed out first in the last block (the most expensive channel). */
+    int firstHandedOut() const noexcept { return order[0].load (std::memory_order_relaxed); }
     /** Diagnostics: channel strips processed by each thread ([0] = the audio thread) since the last
         call, and the slowest worker wake-up (ms) in that time. */
     std::vector<int> takeStripsPerThread();
@@ -320,6 +322,10 @@ private:
     /** This block's strip order: [0, kNumChannels) channels, then the buses level by level (a bus
         only after every bus feeding it). Pool rounds offer ranges of it. */
     std::array<std::atomic<int>, kNumStrips> order {};
+    /** What a strip's plugins cost lately (for handing out the heaviest strips first). */
+    static float stripCost (const std::vector<InsertRef>& inserts) noexcept;
+    /** A channel strip's key source (another channel) has run this block; false if it stalled or is idle. */
+    bool waitForKey (int src) const noexcept;
     /** One round: strips order[first .. first+count), on the workers when `parallel`, with the
         stall guard. Returns when every strip is done or left out. */
     void runRound (int first, int count, bool parallel) noexcept;

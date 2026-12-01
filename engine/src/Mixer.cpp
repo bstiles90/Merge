@@ -556,23 +556,26 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
         block.chanLat = chanLat;
         block.inLat = inLat;
         const bool parallel = pool != nullptr && ! parallelOff.load (std::memory_order_relaxed);
-        // channels level by level: one keyed from another channel (sidechain) runs after it
-        if (plan->maxChanLevel == 0)
+        // All channels in one round, handed out key sources first (a strip keyed from another
+        // channel waits only for that one: waitForKey), and within that the most expensive racks
+        // first: a heavy rack picked up last would leave every other core idle while it runs.
+        // The order only decides who processes what; the mix is summed in channel order after.
         {
-            for (int c = 0; c < kNumChannels; ++c) order[(size_t) c].store (c, std::memory_order_relaxed);
-            runRound (0, kNumChannels, parallel);
-        }
-        else
-        {
-            int at = 0, starts[kNumChannels + 1] {};
-            for (int L = 0; L <= plan->maxChanLevel; ++L)
+            int list[kNumChannels];
+            float cost[kNumChannels];
+            for (int c = 0; c < kNumChannels; ++c)
             {
-                starts[L] = at;
-                for (int c = 0; c < kNumChannels; ++c)
-                    if (plan->chanLevel[(size_t) c] == L) order[(size_t) at++].store (c, std::memory_order_relaxed);
+                list[c] = c;
+                cost[c] = stripCost (plan->channels[(size_t) c].inserts);
             }
-            starts[plan->maxChanLevel + 1] = at;
-            for (int L = 0; L <= plan->maxChanLevel; ++L) runRound (starts[L], starts[L + 1] - starts[L], parallel);
+            auto before = [&] (int a, int b) {
+                const int la = plan->chanLevel[(size_t) a], lb = plan->chanLevel[(size_t) b];
+                return la != lb ? la < lb : cost[a] > cost[b];
+            };
+            for (int i = 1; i < kNumChannels; ++i) // insertion sort: 64 entries, nearly sorted block to block
+                for (int j = i; j > 0 && before (list[j], list[j - 1]); --j) std::swap (list[j], list[j - 1]);
+            for (int i = 0; i < kNumChannels; ++i) order[(size_t) i].store (list[i], std::memory_order_relaxed);
+            runRound (0, kNumChannels, parallel);
         }
         for (int c = 0; c < kNumChannels; ++c)
             stripReady[(size_t) c] = stripState[(size_t) c].load (std::memory_order_acquire) == (stripRoundGen[(size_t) c] << 1) && stripActive[(size_t) c];
@@ -741,15 +744,28 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
         }
         for (int b = 0; b < kNumBuses; ++b) busLevel[(size_t) b] = level[b];
         int levelStart[kNumBuses + 1] {};
+        int busList[kNumBuses]; // by level, in processing order: how the buses are summed (fixed)
         {
             int at = 0;
             for (int L = 0; L <= maxLevel; ++L)
             {
                 levelStart[L] = at;
                 for (int oi = 0; oi < kNumBuses; ++oi)
-                    if (const int b = plan->busOrder[(size_t) oi]; level[b] == L) order[(size_t) (kNumChannels + at++)].store (kNumChannels + b, std::memory_order_relaxed);
+                    if (const int b = plan->busOrder[(size_t) oi]; level[b] == L) busList[at++] = b;
             }
             levelStart[maxLevel + 1] = at;
+            // the racks are handed out most expensive first within each level
+            float cost[kNumBuses];
+            for (int b = 0; b < kNumBuses; ++b) cost[b] = stripCost (plan->buses[(size_t) b].inserts);
+            for (int L = 0; L <= maxLevel; ++L)
+            {
+                int rack[kNumBuses];
+                const int first = levelStart[L], count = levelStart[L + 1] - first;
+                for (int i = 0; i < count; ++i) rack[i] = busList[first + i];
+                for (int i = 1; i < count; ++i)
+                    for (int j = i; j > 0 && cost[rack[j]] > cost[rack[j - 1]]; --j) std::swap (rack[j], rack[j - 1]);
+                for (int i = 0; i < count; ++i) order[(size_t) (kNumChannels + first + i)].store (kNumChannels + rack[i], std::memory_order_relaxed);
+            }
         }
         for (int L = 0; L <= maxLevel; ++L)
         {
@@ -766,12 +782,12 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
             runRound (kNumChannels + first, count, par);
             for (int i = first; i < first + count; ++i)
             {
-                const int b = order[(size_t) (kNumChannels + i)].load (std::memory_order_relaxed) - kNumChannels;
+                const int b = busList[i];
                 busReady[(size_t) b] = stripState[(size_t) (kNumChannels + b)].load (std::memory_order_acquire) == (stripRoundGen[(size_t) (kNumChannels + b)] << 1);
             }
           for (int bi = first; bi < first + count; ++bi)
           {
-            const int b = order[(size_t) (kNumChannels + bi)].load (std::memory_order_relaxed) - kNumChannels;
+            const int b = busList[bi];
             auto& st = bus[(size_t) b];
             const auto& bp = plan->buses[(size_t) b];
             float* lr[2] = { busBuf.getWritePointer (b * 2), busBuf.getWritePointer (b * 2 + 1) };
@@ -1058,6 +1074,33 @@ bool Mixer::keyFor (const InsertRef& r, int dst, int dstLat, const float* (&ptr)
     return true;
 }
 
+float Mixer::stripCost (const std::vector<InsertRef>& inserts) noexcept
+{
+    float c = 0;
+    for (auto& r : inserts)
+        if (r.insert && ! r.insert->bypass.load (std::memory_order_relaxed)) c += 1.0f + r.insert->recentTicks.load (std::memory_order_relaxed);
+    return c;
+}
+
+bool Mixer::waitForKey (int src) const noexcept
+{
+    const uint32_t gen = stripRoundGen[(size_t) src];
+    auto done = [&] { return stripState[(size_t) src].load (std::memory_order_acquire) == (gen << 1); };
+    if (! done())
+    {
+        // it's on another thread right now (sources are handed out before the strips they key):
+        // wait for it, up to the stall limit (a hung plugin there: no key this block)
+        const auto deadline = juce::Time::getHighResolutionTicks() + juce::Time::secondsToHighResolutionTicks (kStallSeconds);
+        while (! done())
+        {
+            if (juce::Time::getHighResolutionTicks() > deadline) return false;
+            std::this_thread::yield();
+        }
+    }
+    // a source with nothing patched skips its processing: no fresh key in the buffer this block
+    return stripActive[(size_t) src];
+}
+
 uint32_t Mixer::nextGeneration() noexcept
 {
     // generations only grow; near the top (days of running, several rounds a block) start again
@@ -1297,7 +1340,8 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
             const float* kp[2] {};
             float kg = 1;
             int kd = 0;
-            const bool k = keyFor (r, c, latSoFar, kp, kg, kd);
+            // a key from another channel: that strip has to be done this block (it was queued first)
+            const bool k = (r.keyStrip < 0 || r.keyStrip >= kNumChannels || waitForKey (r.keyStrip)) && keyFor (r, c, latSoFar, kp, kg, kd);
             r.insert->process (xs, nch, n, k ? kp : nullptr, 2, kg, kd);
             latSoFar += r.insert->getLatency();
         }

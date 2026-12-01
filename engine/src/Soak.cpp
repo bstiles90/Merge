@@ -271,7 +271,7 @@ juce::var SoakRecorder::report (const juce::File& dir, int points)
         if (r.mem > 0) memMax = std::max (memMax, r.mem);
         late += r.late;
         xruns += r.xruns;
-        if (r.late == 0 && r.peak < 1.0) xrunsMergeOk += r.xruns; // the device dropped out while the mix was in time
+        if (r.late == 0 && r.peak < kHeadroomLoad) xrunsMergeOk += r.xruns; // the device dropped out while the mix had headroom
         disk += r.disk;
         noAudio += r.noAudio ? 1 : 0;
         if (r.stuck > 0 && ! wasStuck) ++stuckEpisodes;
@@ -340,11 +340,11 @@ juce::var SoakRecorder::report (const juce::File& dir, int points)
     };
     const bool enough = duration >= 1800;
     check ("Audio dropouts", xruns == 0 && noAudio == 0 && stuckEpisodes == 0,
-           juce::String (xruns) + " device xruns" + (xruns > 0 ? " (" + juce::String (xrunsMergeOk) + " while Merge's processing was within its time)" : juce::String())
+           juce::String (xruns) + " device xruns" + (xruns > 0 ? " (" + juce::String (xrunsMergeOk) + " while Merge's processing had headroom; the rest came with the load near or over the buffer time)" : juce::String())
                + ", " + juce::String (noAudio) + " s without audio, " + juce::String (stuckEpisodes) + " stuck",
            "none");
     check ("Deadline misses", late == 0, juce::String (late) + " late blocks", "no audio block over its time budget");
-    check ("DSP load (99th percentile)", p99.isVoid() ? juce::var() : juce::var ((double) p99 < 0.85),
+    check ("DSP load (99th percentile)", p99.isVoid() ? juce::var() : juce::var ((double) p99 < kHeadroomLoad),
            p99.isVoid() ? juce::String ("no data") : juce::String (juce::roundToInt ((double) p99 * 100)) + "%", "under 85% of the buffer time");
     check ("Critical path", pathMax < 0.9, juce::String (juce::roundToInt (pathMax * 100)) + "% of one core at most", "under 90%: more cores can't fix a chain over 100%");
     check ("Plugin stalls and failures", stalls == 0, juce::String (stalls), "none");
