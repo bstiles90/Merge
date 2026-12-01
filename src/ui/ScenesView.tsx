@@ -213,9 +213,14 @@ function SafesPanel() {
     }
   };
   const busParts: SafePart[] = ['input', 'fader', 'mute', 'routing', 'groups', 'inserts', 'name'];
-  // 16 rows at a time: channels 1-16, 17-32, then buses
-  const groups = [strips.filter((x) => x.kind === 'channel').slice(0, 16), strips.filter((x) => x.kind === 'channel').slice(16, 32), strips.filter((x) => x.kind === 'bus')].filter((g) => g.length);
-  const labels = ['Ch 1–16', 'Ch 17–32', 'Buses'].filter((_, i) => [strips.filter((x) => x.kind === 'channel').slice(0, 16), strips.filter((x) => x.kind === 'channel').slice(16, 32), strips.filter((x) => x.kind === 'bus')][i].length);
+  // 16 rows at a time: channels 1-16, 17-32, 33-48, 49-64, then buses
+  const chans = strips.filter((x) => x.kind === 'channel');
+  const pages: { label: string; rows: typeof strips }[] = [];
+  for (let i = 0; i < chans.length; i += 16) pages.push({ label: `Ch ${i + 1}–${Math.min(i + 16, chans.length)}`, rows: chans.slice(i, i + 16) });
+  const busRows = strips.filter((x) => x.kind === 'bus');
+  if (busRows.length) pages.push({ label: 'Buses', rows: busRows });
+  const groups = pages.map((p) => p.rows);
+  const labels = pages.map((p) => p.label);
   const [pg, setPg] = useState(0);
   const shown = groups[Math.min(pg, groups.length - 1)] ?? [];
   return (

@@ -135,7 +135,12 @@ export function parseShow(text: string): ConsoleState {
     // `created` comes only from the saved show (older shows have none: worked out below)
     return b ? { ...def, ...b, output: b.output ?? 'none', created: b.created } : { ...def, created: saved.length ? false : def.created };
   });
-  const channels = Array.isArray(show.channels) ? show.channels.map((c: any) => ({ ...c, routes: c.routes ?? [] })) : d.channels;
+  // always all 64 channels: a show saved with fewer gets the rest as empty channels, in number order
+  const savedChannels: any[] = Array.isArray(show.channels) ? show.channels : [];
+  const channels = d.channels.map((def) => {
+    const c = savedChannels.find((x) => x?.id === def.id);
+    return c ? { ...def, ...c, routes: c.routes ?? [] } : def;
+  });
   return withCreatedBuses({ ...d, ...show, buses, channels, main: { ...d.main, ...show.main }, keyStates: {} });
 }
 

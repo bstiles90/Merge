@@ -9,7 +9,8 @@ import type {
   UserKey,
 } from './types';
 
-export const NUM_CHANNELS = 32;
+/** The console has 64 input channels, always (like an LV1): empty ones cost nothing in the engine. */
+export const NUM_CHANNELS = 64;
 /** Every bus can be a group, an aux/FX send or a feed: routing decides (like Logic's 64 buses). */
 export const NUM_BUSES = 64;
 export const NUM_DCAS = 8;
@@ -94,6 +95,8 @@ export function defaultLayers(): Layer[] {
     { id: 'L1', name: 'Show', color: PALETTE[6], slots: pad([ch(1), ch(2), ch(3), ch(4), null, ch(5), ch(6), ch(7), null, dca(1), dca(2), dca(3), null, bus(7), bus(1), { kind: 'main' }]) },
     { id: 'L2', name: 'Inputs 1-16', color: PALETTE[8], slots: pad(range(1, 16).map(ch)) },
     { id: 'L3', name: 'Inputs 17-32', color: PALETTE[8], slots: pad(range(17, 32).map(ch)) },
+    { id: 'L6', name: 'Inputs 33-48', color: PALETTE[8], slots: pad(range(33, 48).map(ch)) },
+    { id: 'L7', name: 'Inputs 49-64', color: PALETTE[8], slots: pad(range(49, 64).map(ch)) },
     // new buses are added to this page as they're created
     { id: 'L4', name: 'Buses', color: PALETTE[5], slots: pad([bus(1), bus(7), bus(8), null, null, null, null, null, null, null, null, null, null, null, null, { kind: 'main' }]) },
     { id: 'L5', name: 'DCAs', color: PALETTE[7], slots: pad([...range(1, 8).map(dca), null, null, null, null, null, null, null, { kind: 'main' }]) },

@@ -154,7 +154,7 @@ export function PageKeys({ editing, setEditing }: { editing: boolean; setEditing
       {adding ? (
         <NewChannelForm onDone={() => setAdding(false)} />
       ) : (
-        <button className="new-channel" title="Add a new input channel strip to this page (mono or stereo)" onClick={() => setAdding(true)}>
+        <button className="new-channel" title="Set up the next empty channel (name, mono or stereo) on this page" onClick={() => setAdding(true)}>
           + Channel
         </button>
       )}
@@ -282,7 +282,7 @@ function NewChannelForm({ onDone }: { onDone: () => void }) {
   const [err, setErr] = useState('');
   const add = () => {
     const { patch, id } = addChannel(s, { name, stereo });
-    if (!id) return setErr('All 64 channels are in use: free one up first (take it off its page and reset its name).');
+    if (!id) return setErr('All 64 channels are in use.');
     s.update(() => patch);
     onDone();
   };

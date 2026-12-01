@@ -128,7 +128,7 @@ describe('scenes', () => {
     expect(s.currentScene).toBe(s.scenes[0].id);
     s = runAction(s, { type: 'scene.next', args: {} });
     expect(s.currentScene).toBe(s.scenes[1].id);
-    expect(takeSnapshot(s).channels.length).toBe(32);
+    expect(takeSnapshot(s).channels.length).toBe(64);
   });
 });
 

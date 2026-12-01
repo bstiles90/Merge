@@ -7,7 +7,8 @@ import { busesKeyedFrom, planSidechain, type InsertOwner } from './sidechain';
 import { anySolo, busMuteReason, computeBusGain, computeChannelGains, computeMainGain, computeMonitorGain, dbToGain, soloInPlace, soloSilences } from './mix';
 import { isPreFader, sendTap } from './sends';
 import { playbackClips } from './multitrack';
-import type { Bus, ConsoleState, InsertSlot } from './types';
+import type { Bus, Channel, ConsoleState, InsertSlot } from './types';
+import { makeChannel } from './defaults';
 
 export interface PlanInsert {
   id: string;
@@ -91,12 +92,21 @@ function busSends(s: ConsoleState, b: Bus, muted: boolean) {
   return out;
 }
 
+/** Channels in engine order: slot n-1 is channel n; numbers nobody uses are empty placeholders. */
+function channelSlots(s: ConsoleState): Channel[] {
+  const byNum = new Map(s.channels.map((c) => [Number(c.id.replace(/^ch/, '')), c] as const));
+  const maxN = Math.max(0, ...byNum.keys());
+  return Array.from({ length: maxN }, (_, k) => byNum.get(k + 1) ?? makeChannel(k + 1));
+}
+
 export function buildMixPlan(s: ConsoleState) {
   const sip = soloInPlace(s);
   const solo = anySolo(s) && !sip; // PFL / AFL to the cue (live); in virtual soundcheck solo is in place
   const pfl = s.monitor.soloMode === 'pfl';
   return {
-    channels: s.channels.map((ch) => {
+    // by channel number, not list position: removing channel 37 must not move 38 into its slot
+    // (gaps are empty, silent slots the engine skips)
+    channels: channelSlots(s).map((ch) => {
       const g = computeChannelGains(s, ch);
       return {
         id: ch.id,
