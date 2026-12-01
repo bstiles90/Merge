@@ -343,6 +343,8 @@ void Mixer::prepare (double sr, int block, int, int)
     busBuf.setSize (kNumBuses * 2, maxBlock);
     keyBuf.setSize (kNumStrips * 2, maxBlock);
     keyBuf.clear();
+    keyPreBuf.setSize (kNumStrips * 2, maxBlock);
+    keyPreBuf.clear();
     busFeed.setSize (kNumBuses * 2, maxBlock);
     busPre.setSize (2, maxBlock);
     // threads for the channel strips (the audio thread + workers), each with its own scratch
@@ -725,7 +727,7 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
         // levels: a bus comes after every bus that feeds it (output, send, or a send still fading
         // out). Buses on one level don't feed each other, so their plugin racks can run at once;
         // the summing below stays on this thread, in the same order with one thread or many.
-        int level[kNumBuses] {};
+        int level[kNumBuses] {}, depth[kNumBuses] {};
         int maxLevel = 0;
         for (int oi = 0; oi < kNumBuses; ++oi)
         {
@@ -736,13 +738,18 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
             feeds (bp.to);
             for (int t = 0; t < kNumBuses; ++t)
                 if (bp.sendGain[(size_t) t] > 0 || bus[(size_t) b].sends[(size_t) t].cur > 1.0e-6f) feeds (t);
-            // sidechain: a bus keyed from this one comes after it, if it isn't processed earlier anyway
-            if (plan->isKey[(size_t) (kNumChannels + b)])
+            // sidechain: a bus keyed from this one stays on the same level (not the next: it would
+            // wait for every bus of this one), handed out after it, and waits only for its key
+            if (plan->isKey[(size_t) (kNumChannels + b)] || plan->isKeyPre[(size_t) (kNumChannels + b)])
                 for (int x = 0; x < kNumBuses; ++x)
                     for (auto& r : plan->buses[(size_t) x].inserts)
-                        if (r.keyStrip == kNumChannels + b && keyedAfter (plan, b, x)) feeds (x);
+                        if (r.keyStrip == kNumChannels + b && x != b && keyedAfter (plan, b, x))
+                        {
+                            if (level[x] < level[b]) { level[x] = level[b]; depth[x] = depth[b] + 1; }
+                            else if (level[x] == level[b]) depth[x] = juce::jmax (depth[x], depth[b] + 1);
+                        }
         }
-        for (int b = 0; b < kNumBuses; ++b) busLevel[(size_t) b] = level[b];
+        for (int b = 0; b < kNumBuses; ++b) { busLevel[(size_t) b] = level[b]; busDepth[(size_t) b] = depth[b]; }
         int levelStart[kNumBuses + 1] {};
         int busList[kNumBuses]; // by level, in processing order: how the buses are summed (fixed)
         {
@@ -762,8 +769,10 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                 int rack[kNumBuses];
                 const int first = levelStart[L], count = levelStart[L + 1] - first;
                 for (int i = 0; i < count; ++i) rack[i] = busList[first + i];
+                // key sources before the buses keyed from them, then the most expensive first
+                auto ahead = [&] (int a, int b) { return depth[a] != depth[b] ? depth[a] < depth[b] : cost[a] > cost[b]; };
                 for (int i = 1; i < count; ++i)
-                    for (int j = i; j > 0 && cost[rack[j]] > cost[rack[j - 1]]; --j) std::swap (rack[j], rack[j - 1]);
+                    for (int j = i; j > 0 && ahead (rack[j], rack[j - 1]); --j) std::swap (rack[j], rack[j - 1]);
                 for (int i = 0; i < count; ++i) order[(size_t) (kNumChannels + first + i)].store (kNumChannels + rack[i], std::memory_order_relaxed);
             }
         }
@@ -1057,19 +1066,35 @@ bool Mixer::keyFor (const InsertRef& r, int dst, int dstLat, const float* (&ptr)
     keyDelay = 0;
     const int src = r.keyStrip;
     const auto* plan = block.plan;
-    if (src < 0 || src >= kNumStrips || plan == nullptr || ! plan->isKey[(size_t) src]) return false;
-    bool ready;
+    if (src < 0 || src >= kNumStrips || plan == nullptr) return false;
+    const bool pre = r.keyPreRack;
+    if (! (pre ? plan->isKeyPre : plan->isKey)[(size_t) src]) return false;
+    bool ready, wait = false;
     if (dst < 0) ready = true;                                   // Main LR runs after everything
-    else if (dst < kNumChannels) ready = src < kNumChannels && plan->chanLevel[(size_t) src] < plan->chanLevel[(size_t) dst];
+    else if (dst < kNumChannels)
+    {
+        // channels run in one round, key sources handed out first: wait for this one
+        ready = wait = src < kNumChannels && plan->chanLevel[(size_t) src] < plan->chanLevel[(size_t) dst];
+    }
     else if (src < kNumChannels) ready = true;                   // channels run before buses
-    else ready = busLevel[(size_t) (src - kNumChannels)] < busLevel[(size_t) (dst - kNumChannels)];
+    else
+    {
+        // a bus keyed from a bus: an earlier level is done; on the same level it was handed out first
+        const int sb = src - kNumChannels, db = dst - kNumChannels;
+        const int ls = busLevel[(size_t) sb], ld = busLevel[(size_t) db];
+        ready = ls < ld || (ls == ld && busDepth[(size_t) sb] < busDepth[(size_t) db]);
+        wait = ls == ld;
+    }
     if (! ready) return false;
-    if (src < kNumChannels ? ! stripReady[(size_t) src] && dst >= kNumChannels : false) return false; // a silent / stalled channel
-    ptr[0] = keyBuf.getReadPointer (src * 2);
-    ptr[1] = keyBuf.getReadPointer (src * 2 + 1);
-    gain = ! r.keyPost ? 1.0f : src < kNumChannels ? plan->channels[(size_t) src].post : plan->buses[(size_t) (src - kNumChannels)].out;
-    // the key leaves its source after the source's plugins; delay it to meet the audio at this plugin
-    const int keyLat = src < kNumChannels ? block.chanLat[src] : blockOutLat[(size_t) (src - kNumChannels)];
+    if (wait && ! waitForKey (src, pre)) return false;
+    if (src < kNumChannels && dst >= kNumChannels && ! stripReady[(size_t) src]) return false; // a silent / stalled channel
+    const auto& buf = pre ? keyPreBuf : keyBuf;
+    ptr[0] = buf.getReadPointer (src * 2);
+    ptr[1] = buf.getReadPointer (src * 2 + 1);
+    gain = pre || ! r.keyPost ? 1.0f : src < kNumChannels ? plan->channels[(size_t) src].post : plan->buses[(size_t) (src - kNumChannels)].out;
+    // the key leaves its source before or after the source's plugins; delay it to meet the audio here
+    const int keyLat = pre ? (src < kNumChannels ? 0 : block.inLat[src - kNumChannels])
+                           : (src < kNumChannels ? block.chanLat[src] : blockOutLat[(size_t) (src - kNumChannels)]);
     keyDelay = juce::jmax (0, dstLat - keyLat);
     return true;
 }
@@ -1082,10 +1107,14 @@ float Mixer::stripCost (const std::vector<InsertRef>& inserts) noexcept
     return c;
 }
 
-bool Mixer::waitForKey (int src) const noexcept
+bool Mixer::waitForKey (int src, bool preRack) const noexcept
 {
     const uint32_t gen = stripRoundGen[(size_t) src];
-    auto done = [&] { return stripState[(size_t) src].load (std::memory_order_acquire) == (gen << 1); };
+    // done: the whole strip (or, for a key before its plugins, just that far)
+    auto done = [&] {
+        return stripState[(size_t) src].load (std::memory_order_acquire) == (gen << 1)
+            || (preRack && keyPreGen[(size_t) src].load (std::memory_order_acquire) == gen);
+    };
     if (! done())
     {
         // it's on another thread right now (sources are handed out before the strips they key):
@@ -1097,8 +1126,9 @@ bool Mixer::waitForKey (int src) const noexcept
             std::this_thread::yield();
         }
     }
-    // a source with nothing patched skips its processing: no fresh key in the buffer this block
-    return stripActive[(size_t) src];
+    // a channel with nothing patched skips its processing: no fresh key in the buffer this block
+    if (src < kNumChannels && stripState[(size_t) src].load (std::memory_order_acquire) == (gen << 1)) return stripActive[(size_t) src];
+    return true;
 }
 
 uint32_t Mixer::nextGeneration() noexcept
@@ -1171,7 +1201,7 @@ void Mixer::processBusStrip (int b) noexcept
     const auto& bp = plan->buses[(size_t) b];
     float* lr[2] = { busBuf.getWritePointer (b * 2), busBuf.getWritePointer (b * 2 + 1) };
     // nothing in and no plugins (an unused bus): silence through its delays, at next to no cost
-    if (bp.inserts.empty() && ! plan->isKey[(size_t) (kNumChannels + b)])
+    if (bp.inserts.empty() && ! plan->isKey[(size_t) (kNumChannels + b)] && ! plan->isKeyPre[(size_t) (kNumChannels + b)])
     {
         auto silentBlock = [n] (const float* x) { const auto r = juce::FloatVectorOperations::findMinAndMax (x, n); return r.getStart() == 0.0f && r.getEnd() == 0.0f; };
         bool quiet = true;
@@ -1196,6 +1226,11 @@ void Mixer::processBusStrip (int b) noexcept
         juce::FloatVectorOperations::add (lr[side], busFeed.getReadPointer (b * 2 + side), n);
     const int d = (int) (bp.delayMs * 0.001 * sampleRate);
     for (int side = 0; side < 2; ++side) st.delay[(size_t) side].process (lr[side], n, d);
+    if (plan->isKeyPre[(size_t) (kNumChannels + b)]) // its input keys a plugin elsewhere: ready now, before its own rack
+    {
+        for (int side = 0; side < 2; ++side) juce::FloatVectorOperations::copy (keyPreBuf.getWritePointer ((kNumChannels + b) * 2 + side), lr[side], n);
+        keyPreGen[(size_t) (kNumChannels + b)].store (stripRoundGen[(size_t) (kNumChannels + b)], std::memory_order_release);
+    }
     int busLatSoFar = block.inLat[b];
     for (auto& r : bp.inserts)
         if (r.insert)
@@ -1325,6 +1360,11 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
     }
     if (rec1) recordChannel (c);
     chanEarlyPeaks[(size_t) c] = { inPkL, stereo ? inPkR : inPkL, gainPkL, stereo ? gainPkR : gainPkL };
+    if (plan->isKeyPre[(size_t) c]) // its signal before the rack keys a plugin elsewhere
+    {
+        for (int sd = 0; sd < 2; ++sd) juce::FloatVectorOperations::copy (keyPreBuf.getWritePointer (c * 2 + sd), xs[stereo ? sd : 0], n);
+        keyPreGen[(size_t) c].store (stripRoundGen[(size_t) c], std::memory_order_release);
+    }
     // the rack, capturing mid-rack PRE taps (after k plugins) on the way
     int latSoFar = 0;
     int tapLat[kMaxInserts] {};
@@ -1340,8 +1380,7 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
             const float* kp[2] {};
             float kg = 1;
             int kd = 0;
-            // a key from another channel: that strip has to be done this block (it was queued first)
-            const bool k = (r.keyStrip < 0 || r.keyStrip >= kNumChannels || waitForKey (r.keyStrip)) && keyFor (r, c, latSoFar, kp, kg, kd);
+            const bool k = keyFor (r, c, latSoFar, kp, kg, kd);
             r.insert->process (xs, nch, n, k ? kp : nullptr, 2, kg, kd);
             latSoFar += r.insert->getLatency();
         }

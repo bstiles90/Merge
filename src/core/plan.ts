@@ -15,7 +15,7 @@ export interface PlanInsert {
   pluginId: string;
   bypass: boolean;
   /** sidechain key source and tap */
-  sc?: { src: string; post: boolean };
+  sc?: { src: string; post: boolean; input?: boolean };
 }
 
 /** A strip's plugins for the engine; with its sidechain key when one is chosen (and still allowed). */

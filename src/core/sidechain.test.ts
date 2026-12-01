@@ -18,6 +18,12 @@ describe('sidechain', () => {
     expect(p.channels[1].inserts[0].sc).toEqual({ src: 'ch1', post: false });
   });
 
+  it('a key taken before the source\'s plugins goes to the engine as input (never post)', () => {
+    const s = show();
+    const keyedIn = { ...s, channels: s.channels.map((c) => (c.id === 'ch2' ? { ...c, inserts: [plug('ts', { source: 'ch1', input: true, post: true })] } : c)) };
+    expect(buildMixPlan(keyedIn).channels[1].inserts[0].sc).toEqual({ src: 'ch1', post: false, input: true });
+  });
+
   it("a channel's plugin can be keyed from other channels only, never itself", () => {
     const s = show();
     const src = sidechainSources(s, { kind: 'channel', id: 'ch2' }).map((x) => x.id);

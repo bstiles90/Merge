@@ -29,7 +29,7 @@ static std::vector<InsertRef> parseInserts (const juce::var& arr, const juce::St
     if (auto* a = arr.getArray())
         for (auto& ins : *a)
         {
-            // sidechain key: {"src": "ch5" | "bus2", "post": false}
+            // sidechain key: {"src": "ch5" | "bus2", "post": false, "input": false}
             int key = -1;
             const auto sc = ins["sc"];
             if (sc.isObject())
@@ -41,7 +41,8 @@ static std::vector<InsertRef> parseInserts (const juce::var& arr, const juce::St
             }
             InsertSpec spec { strip, ins["id"].toString(), ins["pluginId"].toString(), (bool) ins["bypass"], channels, key >= 0 };
             if (out) out->push_back (spec);
-            if ((int) refs.size() < kMaxInserts) refs.push_back ({ spec.slotId, resolve ? resolve (spec.slotId) : nullptr, key, key >= 0 && (bool) sc["post"] });
+            if ((int) refs.size() < kMaxInserts) refs.push_back ({ spec.slotId, resolve ? resolve (spec.slotId) : nullptr, key, key >= 0 && (bool) sc["post"] && ! (bool) sc["input"],
+                                  key >= 0 && (bool) sc["input"] });
         }
     return refs;
 }
@@ -241,7 +242,10 @@ std::unique_ptr<MixPlan> parsePlan (const juce::var& json, double /*sampleRate*/
             return lv;
         };
         for (int c = 0; c < kNumChannels; ++c) plan->maxChanLevel = juce::jmax (plan->maxChanLevel, level (c));
-        auto mark = [&] (const std::vector<InsertRef>& list) { for (auto& r : list) if (r.keyStrip >= 0) plan->isKey[(size_t) r.keyStrip] = true; };
+        auto mark = [&] (const std::vector<InsertRef>& list) {
+            for (auto& r : list)
+                if (r.keyStrip >= 0) (r.keyPreRack ? plan->isKeyPre : plan->isKey)[(size_t) r.keyStrip] = true;
+        };
         for (auto& c : plan->channels) mark (c.inserts);
         for (auto& b : plan->buses) mark (b.inserts);
         mark (plan->main.inserts);

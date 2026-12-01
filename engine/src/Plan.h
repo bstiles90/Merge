@@ -37,6 +37,9 @@ struct InsertRef
         kNumChannels + bus; -1 none), after its plugin rack, before (or after) its fader */
     int keyStrip = -1;
     bool keyPost = false;
+    /** the key taken before the source's plugins (its input): the keyed plugin then doesn't
+        wait for the source's rack, and the two run side by side */
+    bool keyPreRack = false;
 };
 
 struct ChannelPlan
@@ -124,6 +127,8 @@ struct MixPlan
     std::array<bool, kNumBuses> talkbackDest {};
     /** sidechain: strips another plugin is keyed from (their post-rack signal is kept each block) */
     std::array<bool, kNumChannels + kNumBuses> isKey {};
+    /** strips keyed before their plugins (their input is kept too) */
+    std::array<bool, kNumChannels + kNumBuses> isKeyPre {};
     /** channels keyed from other channels run after them: processing level per channel */
     std::array<int, kNumChannels> chanLevel {};
     int maxChanLevel = 0;

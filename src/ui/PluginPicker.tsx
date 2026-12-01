@@ -12,6 +12,14 @@ import { usePluginsVersion } from './NativePanel';
 const fmtLabel = (f: string) => (f === 'builtin' ? 'Built-in' : f.toUpperCase());
 
 /** Sidechain: which strip feeds this plugin's sidechain input (for plugins that have one). */
+/** Where the key is taken from its source strip. */
+const KEY_TAPS = [
+  { id: 'input', label: 'Before its plugins', about: 'The source before its plugins: this plugin doesn\'t wait for that strip\'s plugin chain, so they run side by side (lightest on the CPU; fine for ducking like Trackspacer)' },
+  { id: 'pre', label: 'Pre-fader', about: 'The source after its plugins, before its fader (waits for its plugin chain)' },
+  { id: 'post', label: 'Post-fader', about: 'The source after its plugins and fader, mute included (waits for its plugin chain)' },
+] as const;
+const keyTap = (sc: { post?: boolean; input?: boolean }) => (sc.input ? 'input' : sc.post ? 'post' : 'pre');
+
 export function SidechainRow({ slotId }: { slotId: string }) {
   const s = useConsole();
   const capable = useNative((st) => !!st.inserts[slotId]?.sidechain);
@@ -24,15 +32,16 @@ export function SidechainRow({ slotId }: { slotId: string }) {
   return (
     <div className="pp-sidechain" title="The strip whose signal drives this plugin's sidechain (key) input, after its plugins: pre or post its fader">
       <span className="pp-sc-label">Sidechain</span>
-      <select value={sc?.source ?? ''} onChange={(e) => set(e.target.value ? { source: e.target.value, post: sc?.post } : undefined)}>
+      <select value={sc?.source ?? ''} onChange={(e) => set(e.target.value ? { source: e.target.value, post: sc?.post, input: sc?.input } : undefined)}>
         <option value="">None</option>
         {sources.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
         {sc && !sources.some((x) => x.id === sc.source) && <option value={sc.source}>{sc.source} (not allowed here)</option>}
       </select>
       {sc && (
-        <button className={'chip' + (sc.post ? ' on' : '')} title="Pre: the source before its fader (default) · Post: after its fader and mute" onClick={() => set({ ...sc, post: !sc.post })}>
-          {sc.post ? 'POST' : 'PRE'}
-        </button>
+        <select className="sc-tap" value={keyTap(sc)} title={KEY_TAPS.find((t) => t.id === keyTap(sc))?.about}
+          onChange={(e) => set({ source: sc.source, post: e.target.value === 'post', input: e.target.value === 'input' })}>
+          {KEY_TAPS.map((t) => <option key={t.id} value={t.id} title={t.about}>{t.label}</option>)}
+        </select>
       )}
       {!capable && <span className="hint">no sidechain input</span>}
     </div>
@@ -183,7 +192,7 @@ export function SidechainPopover({ anchor, slotId, onClose }: { anchor: DOMRect;
     <div ref={box} className="plugin-picker sc-pop" style={{ left: pos.left, top: pos.top }} role="dialog" aria-label="Sidechain">
       <div className="pp-title">{name ? `${name}: sidechain` : 'Sidechain'}</div>
       <SidechainRow slotId={slotId} />
-      <p className="hint sc-pop-hint">The strip this plugin listens to, after that strip's plugins. Pre: before its fader. Post: after its fader and mute.</p>
+      <p className="hint sc-pop-hint">The strip this plugin listens to. Before its plugins is lightest on the CPU: this plugin doesn't have to wait for that strip's plugins. Pre / post fader: after its plugins.</p>
     </div>,
     document.body,
   );

@@ -1189,6 +1189,58 @@ void testPluginHosting (const juce::String& pluginPath)
                    "none " + juce::String (none, 4) + ", pre " + juce::String (pre, 4) + ", post " + juce::String (post, 4));
             check (onBus > 0.05f, "sidechain: a bus plugin keyed from a channel", juce::String (onBus, 4));
 
+            // a bus keyed from another bus (Trackspacer on the instrument bus keyed from the vocal
+            // bus): channel 1 feeds bus 8 only (not the mix); bus 9 has no input, only the test
+            // plugin keyed from bus 8, so what comes out is bus 8's key: after its plugins, or
+            // before them ("input": the keyed bus then doesn't wait for bus 8's rack)
+            auto busKeyPlan = [&] (const juce::String& sc) {
+                juce::String chans;
+                for (int i = 0; i < 32; ++i)
+                    chans << (i ? "," : "") << "{\"src\":{\"kind\":\"" << (i == 0 ? "tone" : "none") << "\",\"freq\":1000},\"gain\":1,\"inserts\":[],"
+                          << "\"pan\":0,\"post\":1,\"main\":0,\"sends\":" << (i == 0 ? "[{\"bus\":\"bus8\",\"gain\":1,\"tap\":\"post\"}]" : "[]") << ",\"cue\":0}";
+                const juce::String buses = "{\"id\":\"bus8\",\"out\":1,\"to\":\"\",\"inserts\":[{\"id\":\"bkSrc\",\"pluginId\":\"" + pluginId + "\",\"bypass\":false}]},"
+                                           "{\"id\":\"bus9\",\"out\":1,\"to\":\"main\",\"inserts\":[{\"id\":\"bkDst\",\"pluginId\":\"" + pluginId + "\",\"bypass\":false" + sc + "}]}";
+                return juce::JSON::parse ("{\"channels\":[" + chans + "],\"buses\":[" + buses + "],\"main\":{\"out\":1,\"inserts\":[]},"
+                                          "\"monitor\":{\"source\":\"main\",\"gain\":1},\"outputs\":[{\"src\":\"main\",\"side\":0},{\"src\":\"main\",\"side\":1}]}");
+            };
+            auto busLevelOf = [&] (const juce::var& plan) {
+                e.handleMessage (0, planMsg (plan));
+                for (int i = 0; i < 300 && (e.host().numLoading() > 0 || ! e.host().find ("bkDst")); ++i) pump (10);
+                e.handleMessage (0, planMsg (plan));
+                pump (20);
+                return render (e.mixer(), 60, 20, 2)[0];
+            };
+            const float bNone = busLevelOf (busKeyPlan (""));
+            const float bAfter = busLevelOf (busKeyPlan (",\"sc\":{\"src\":\"bus8\",\"post\":false}"));
+            const float bBefore = busLevelOf (busKeyPlan (",\"sc\":{\"src\":\"bus8\",\"input\":true}"));
+            check (bNone < 1e-4f && bAfter > 0.05f && std::abs (bBefore - bAfter) < 0.01f,
+                   "sidechain: a bus keyed from another bus, after or before the source bus's plugins",
+                   "none " + juce::String (bNone, 4) + ", after " + juce::String (bAfter, 4) + ", before " + juce::String (bBefore, 4));
+            // the two buses sit on the same level and run side by side: several threads, same mix
+            for (const juce::String sc : { juce::String (",\"sc\":{\"src\":\"bus8\",\"post\":false}"), juce::String (",\"sc\":{\"src\":\"bus8\",\"input\":true}") })
+            {
+                const auto plan = busKeyPlan (sc);
+                auto run = [&] (int threads) {
+                    e.mixer().setThreads (threads);
+                    e.mixer().prepare (kSr, kBlock, 0, 4);
+                    e.handleMessage (0, planMsg (plan));
+                    pump (20);
+                    std::vector<float> v;
+                    juce::AudioBuffer<float> out (2, kBlock);
+                    for (int b = 0; b < 30; ++b)
+                    {
+                        e.mixer().process (nullptr, 0, out.getArrayOfWritePointers(), 2, kBlock);
+                        if (b >= 10) v.insert (v.end(), out.getReadPointer (0), out.getReadPointer (0) + kBlock);
+                    }
+                    return v;
+                };
+                run (1); // warm-up (gains glide from the last plan)
+                const auto one = run (1), many = run (juce::jmax (2, cores));
+                e.mixer().setThreads (1);
+                e.mixer().prepare (kSr, kBlock, 0, 4);
+                check (one == many, "a bus keyed from a bus on the same level: several threads give exactly the one-thread mix" + juce::String (sc.contains ("input") ? " (key before its plugins)" : ""));
+            }
+
             // sidechain key lined up with the audio at the plugin: channel 2 runs a 64-sample plugin, then
             // the test plugin keyed from channel 1 (no plugins). The key must be delayed 64 samples to
             // meet channel 2's audio. At 375 Hz, 64 samples is half a period: in time, the test plugin's

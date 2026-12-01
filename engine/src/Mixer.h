@@ -325,7 +325,7 @@ private:
     /** What a strip's plugins cost lately (for handing out the heaviest strips first). */
     static float stripCost (const std::vector<InsertRef>& inserts) noexcept;
     /** A channel strip's key source (another channel) has run this block; false if it stalled or is idle. */
-    bool waitForKey (int src) const noexcept;
+    bool waitForKey (int src, bool preRack) const noexcept;
     /** One round: strips order[first .. first+count), on the workers when `parallel`, with the
         stall guard. Returns when every strip is done or left out. */
     void runRound (int first, int count, bool parallel) noexcept;
@@ -335,6 +335,11 @@ private:
     // sidechain: each key source's signal after its rack, this block; bus processing levels
     juce::AudioBuffer<float> keyBuf;
     std::array<int, kNumBuses> busLevel {};
+    /** within a bus level, buses keyed from another bus of the same level come after it (and wait for its key) */
+    std::array<int, kNumBuses> busDepth {};
+    /** keys taken before a strip's plugins, and the round in which each was last written */
+    juce::AudioBuffer<float> keyPreBuf;
+    std::array<std::atomic<uint32_t>, kNumStrips> keyPreGen {};
     /** dstLat = the delay the audio has reached at this plugin; keyDelay = how much later the key
         must arrive to line up with it (0 when the key's own path is as slow or slower). */
     bool keyFor (const InsertRef& r, int dst, int dstLat, const float* (&ptr)[2], float& gain, int& keyDelay) const noexcept;

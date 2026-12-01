@@ -49,10 +49,11 @@ export function sidechainSources(s: ConsoleState, owner: InsertOwner): Sidechain
 }
 
 /** A slot's key as the engine takes it, or undefined if its source can't key that strip any more. */
-export function planSidechain(s: ConsoleState, owner: InsertOwner, ins: InsertSlot): { src: string; post: boolean } | undefined {
+export function planSidechain(s: ConsoleState, owner: InsertOwner, ins: InsertSlot): { src: string; post: boolean; input?: boolean } | undefined {
   const sc = ins.sidechain;
   if (!sc?.source) return undefined;
-  return sidechainSources(s, owner).some((x) => x.id === sc.source) ? { src: sc.source, post: !!sc.post } : undefined;
+  if (!sidechainSources(s, owner).some((x) => x.id === sc.source)) return undefined;
+  return sc.input ? { src: sc.source, post: false, input: true } : { src: sc.source, post: !!sc.post };
 }
 
 /** Set (or clear) a plugin slot's sidechain source. */

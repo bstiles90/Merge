@@ -127,10 +127,10 @@ function Rack({ ch }: { ch: Channel }) {
             {!ins.offline && (n?.sidechain || ins.sidechain) && (
               <button
                 className={'ins-sc' + (ins.sidechain ? ' on' : '')}
-                title={ins.sidechain ? `Sidechain from ${keyName(ins.sidechain.source)}${ins.sidechain.post ? ' (post fader)' : ''}: click to change` : 'Sidechain input: click to choose what it listens to'}
+                title={ins.sidechain ? `Sidechain from ${keyName(ins.sidechain.source)}${ins.sidechain.input ? ' (before its plugins)' : ins.sidechain.post ? ' (post fader)' : ''}: click to change` : 'Sidechain input: click to choose what it listens to'}
                 onClick={(e) => setScPop({ at: (e.currentTarget as HTMLElement).getBoundingClientRect(), slotId: ins.id })}
               >
-                {ins.sidechain ? `SC ← ${keyName(ins.sidechain.source)}${ins.sidechain.post ? ' post' : ''}` : 'SC: none'}
+                {ins.sidechain ? `SC ← ${keyName(ins.sidechain.source)}${ins.sidechain.input ? ' in' : ins.sidechain.post ? ' post' : ''}` : 'SC: none'}
               </button>
             )}
             <button className={'ins-lock' + (ins.recallSafe ? ' on' : '')} title="Recall safe" onClick={() => set(ch.inserts.map((x) => (x.id === ins.id ? { ...x, recallSafe: !x.recallSafe } : x)))}>
