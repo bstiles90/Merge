@@ -11,7 +11,9 @@ import type { Bus, Channel, OutputSource } from '../core/types';
 import { useNative } from '../native/bridge';
 import { MonoStereoSwitch } from './Strip';
 import { useEngine, useEngineInputs } from './useEngine';
-import { Pager, rangeLabels, usePages } from './Pager';
+import { channelLabels, Pager, rangeLabels, usePages } from './Pager';
+import { visibleChannels } from '../core/channels';
+import { UnusedToggle } from './UnusedToggle';
 import { GroupMatrix } from './GroupMatrix';
 
 type View = 'input' | 'internal' | 'groups' | 'output';
@@ -70,12 +72,13 @@ function InputGrid() {
   const { devices, channelsFor, channelName } = useEngineInputs();
   const allCols: { key: string; deviceId: string; n: number; label: string; dev: string }[] = [];
   for (const d of devices) for (let i = 0; i < channelsFor(d.deviceId); i++) allCols.push({ key: `${d.deviceId}:${i}`, deviceId: d.deviceId, n: i, label: channelName(d.deviceId, i), dev: d.label || d.deviceId });
-  const rows = usePages(s.channels, 16, 'rg.in.rows');
+  const shown = visibleChannels(s);
+  const rows = usePages(shown, 16, 'rg.in.rows');
   const colPages = usePages(allCols, 16, 'rg.in.cols');
   const cols = colPages.slice;
   const pagers = (
     <div className="rg-pagers">
-      <Pager labels={rangeLabels(s.channels.length).map((l) => `Ch ${l}`)} page={rows.page} onPage={rows.setPage} />
+      <Pager labels={channelLabels(shown)} page={rows.page} onPage={rows.setPage} />
       <Pager labels={rangeLabels(allCols.length).map((l) => `In ${l}`)} page={colPages.page} onPage={colPages.setPage} />
     </div>
   );
@@ -144,8 +147,9 @@ function InputGrid() {
 function InternalGrid() {
   const s = useConsole();
   const buses = routableBuses(s);
-  const rows = usePages(s.channels, 16, 'rg.int.rows');
-  const pagers = <div className="rg-pagers"><Pager labels={rangeLabels(s.channels.length).map((l) => `Ch ${l}`)} page={rows.page} onPage={rows.setPage} /></div>;
+  const shown = visibleChannels(s);
+  const rows = usePages(shown, 16, 'rg.int.rows');
+  const pagers = <div className="rg-pagers"><Pager labels={channelLabels(shown)} page={rows.page} onPage={rows.setPage} /></div>;
   const toggleRoute = (chId: string, busId: string) =>
     s.updateChannel(chId, (c) => ({ routes: (c.routes ?? []).includes(busId) ? (c.routes ?? []).filter((x) => x !== busId) : [...(c.routes ?? []), busId] }));
   return (
@@ -311,6 +315,7 @@ export function RoutingGrid() {
           ))}
         </div>
         <span className="rg-desc">{VIEWS.find((v) => v.id === view)?.about}</span>
+        {view !== 'output' && <UnusedToggle />}
       </div>
       <div className="rg-scroll">
         {view === 'input' && <InputGrid />}

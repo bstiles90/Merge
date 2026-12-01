@@ -7,6 +7,8 @@ import { stateOnly, useConsole } from '../core/store';
 import type { Scene, SceneRecallScope } from '../core/types';
 import { ConfirmButton } from './controls';
 import { nextCue, sceneChanges } from '../core/cues';
+import { visibleChannels } from '../core/channels';
+import { UnusedToggle } from './UnusedToggle';
 import { Pager } from './Pager';
 
 const PARAM_GROUPS: SafePart[] = ['name', 'input', 'pan', 'routing', 'mute', 'fader', 'sends', 'groups', 'inserts'];
@@ -138,7 +140,7 @@ function ScopePanel({ scene }: { scene: Scene }) {
   const allOn = !sc.off?.length && !sc.skip?.length && !sc.pluginsOff?.length;
   const buses = createdBuses(s);
   const strips: { label: string; keys: { key: string; text: string; title: string }[] }[] = [
-    { label: 'Channels', keys: s.channels.map((c, i) => ({ key: c.id, text: String(i + 1), title: c.name })) },
+    { label: 'Channels', keys: visibleChannels(s).map((c) => ({ key: c.id, text: c.id.replace(/^ch/, ''), title: c.name })) },
     { label: 'Buses', keys: buses.map((b) => ({ key: b.id, text: b.id.replace('bus', ''), title: b.name })) },
     { label: 'DCAs', keys: s.dcas.map((d, i) => ({ key: d.id, text: String(i + 1), title: d.name })) },
     { label: 'Main', keys: [{ key: 'main', text: 'LR', title: 'Main LR' }, { key: 'mutes', text: 'M', title: 'Mute groups (on / off)' }] },
@@ -148,6 +150,7 @@ function ScopePanel({ scene }: { scene: Scene }) {
     <div className="panel scope-panel">
       <div className="panel-title row between">
         <span>Scope · {scene.name}</span>
+        <UnusedToggle />
         <button className={'scope-btn all' + (allOn ? ' on' : '')} title="Recall everything / nothing" onClick={() => set(allOn ? { off: [...PARAM_GROUPS], skip: strips.flatMap((g) => g.keys.map((k) => k.key)), pluginsOff: [0, 1, 2, 3, 4, 5, 6, 7] } : {})}>
           ALL
         </button>
@@ -202,7 +205,7 @@ function ScopePanel({ scene }: { scene: Scene }) {
 function SafesPanel() {
   const s = useConsole();
   const strips = [
-    ...s.channels.map((c) => ({ kind: 'channel' as const, id: c.id, name: c.name, color: c.color, all: c.recallSafe, safe: c.safe ?? {}, slots: c.inserts.filter((i) => i.recallSafe).length })),
+    ...visibleChannels(s).map((c) => ({ kind: 'channel' as const, id: c.id, name: c.name, color: c.color, all: c.recallSafe, safe: c.safe ?? {}, slots: c.inserts.filter((i) => i.recallSafe).length })),
     ...createdBuses(s).map((b) => ({ kind: 'bus' as const, id: b.id, name: b.name, color: b.color, all: b.recallSafe, safe: b.safe ?? {}, slots: b.inserts.filter((i) => i.recallSafe).length })),
   ];
   const toggle = (st: (typeof strips)[number], part: SafePart | 'all') => {
@@ -216,7 +219,10 @@ function SafesPanel() {
   // 16 rows at a time: channels 1-16, 17-32, 33-48, 49-64, then buses
   const chans = strips.filter((x) => x.kind === 'channel');
   const pages: { label: string; rows: typeof strips }[] = [];
-  for (let i = 0; i < chans.length; i += 16) pages.push({ label: `Ch ${i + 1}–${Math.min(i + 16, chans.length)}`, rows: chans.slice(i, i + 16) });
+  for (let i = 0; i < chans.length; i += 16) {
+    const rows = chans.slice(i, i + 16);
+    pages.push({ label: `Ch ${rows[0].id.replace(/^ch/, '')}–${rows[rows.length - 1].id.replace(/^ch/, '')}`, rows });
+  }
   const busRows = strips.filter((x) => x.kind === 'bus');
   if (busRows.length) pages.push({ label: 'Buses', rows: busRows });
   const groups = pages.map((p) => p.rows);
@@ -227,6 +233,7 @@ function SafesPanel() {
     <div className="panel safes-panel">
       <div className="panel-title row between">
         <span>Recall safes</span>
+        <UnusedToggle />
         <Pager labels={labels} page={Math.min(pg, groups.length - 1)} onPage={setPg} />
       </div>
       <div className="safes-scroll">

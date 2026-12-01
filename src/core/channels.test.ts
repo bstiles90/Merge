@@ -34,3 +34,15 @@ describe('64 channels, always', () => {
     expect(addChannel(full).id).toBeNull();
   });
 });
+
+describe('hiding unused channels', () => {
+  it('lists only channels in use unless unused ones are shown', async () => {
+    const { visibleChannels } = await import('./channels');
+    const s = defaultState(); // 7 demo channels set up, 57 empty
+    expect(visibleChannels(s).map((c) => c.id)).toEqual(['ch1', 'ch2', 'ch3', 'ch4', 'ch5', 'ch6', 'ch7']);
+    // a named channel with nothing patched yet still shows
+    const named = { ...s, channels: s.channels.map((c) => (c.id === 'ch40' ? { ...c, name: 'Pastor' } : c)) };
+    expect(visibleChannels(named).some((c) => c.id === 'ch40')).toBe(true);
+    expect(visibleChannels({ ...s, showUnusedChannels: true }).length).toBe(64);
+  });
+});

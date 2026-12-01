@@ -1,18 +1,20 @@
 // DCA and mute-group membership: which channels each group controls (a view of the Routing page).
 
 import { useConsole } from '../core/store';
-import { Pager, rangeLabels, usePages } from './Pager';
+import { channelLabels, Pager, usePages } from './Pager';
+import { visibleChannels } from '../core/channels';
 
 export function GroupMatrix() {
   const s = useConsole();
   const toggle = (chId: string, field: 'muteGroups' | 'dcas', gid: string) =>
     s.updateChannel(chId, (c) => ({ [field]: c[field].includes(gid) ? c[field].filter((x) => x !== gid) : [...c[field], gid] }));
-  const rows = usePages(s.channels, 16, 'setup.groups');
+  const shown = visibleChannels(s);
+  const rows = usePages(shown, 16, 'setup.groups');
   return (
     <div className="panel">
       <div className="panel-title row between">
         <span>Mute groups &amp; DCAs</span>
-        <Pager labels={rangeLabels(s.channels.length).map((l) => `Ch ${l}`)} page={rows.page} onPage={rows.setPage} />
+        <Pager labels={channelLabels(shown)} page={rows.page} onPage={rows.setPage} />
       </div>
       <div className="matrix-wrap">
         <table className="matrix">

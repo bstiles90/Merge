@@ -38,3 +38,11 @@ export function Pager({ labels, page, onPage }: { labels: string[]; page: number
 /** "1–16", "17–32" ... labels for paged ranges. */
 export const rangeLabels = (n: number, per = 16, offset = 0) =>
   Array.from({ length: Math.ceil(n / per) }, (_, i) => `${offset + i * per + 1}–${offset + Math.min(n, (i + 1) * per)}`);
+
+/** "Ch 1–16", "Ch 17–40" ... by the real channel numbers on each page (some may be hidden). */
+export const channelLabels = (list: { id: string }[], per = 16) =>
+  Array.from({ length: Math.ceil(list.length / per) }, (_, i) => {
+    const page = list.slice(i * per, (i + 1) * per);
+    const n = (c: { id: string }) => c.id.replace(/^ch/, '');
+    return page.length ? `Ch ${n(page[0])}–${n(page[page.length - 1])}` : '';
+  });

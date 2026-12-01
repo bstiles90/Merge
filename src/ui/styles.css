@@ -1526,3 +1526,6 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .engine-chip[data-level='warn'] .ec-dsp { color: var(--warn); border-left-color: var(--warn); }
 .engine-chip[data-level='bad'] { border-color: var(--danger); }
 .engine-chip[data-level='bad'] .ec-dsp { color: var(--text-primary); background: var(--mute-soft); border-left-color: var(--danger); }
+/* show / hide unused channels (routing, scenes scope, recall safes) */
+.unused-toggle { flex: 0 0 auto; margin-left: auto; margin-right: 8px; padding: 3px 10px; font-size: var(--fs-sm); color: var(--text-secondary); background: transparent; border: 1px solid var(--border); border-radius: 999px; white-space: nowrap; }
+.unused-toggle:hover, .unused-toggle.on { color: var(--text-primary); background: var(--surface-control); }

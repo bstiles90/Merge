@@ -56,3 +56,9 @@ export function addChannel(s: ConsoleState, opts: NewChannel = {}): { patch: Par
   const showPage = s.bankLayout === 'split' && s.focusBank === 'B' ? { currentLayerB: page } : { currentLayer: page };
   return { patch: { channels, layers, ...showPage, selected: ref }, id };
 }
+
+/** The channels listed in routing, scenes and recall safes: the ones in use, unless unused ones
+ *  are switched on (Show unused). All 64 always exist; this only hides the empty ones. */
+export function visibleChannels(s: Pick<ConsoleState, 'channels' | 'clips' | 'showUnusedChannels'>): Channel[] {
+  return s.showUnusedChannels ? s.channels : s.channels.filter((c) => !isEmptyChannel(s, c));
+}

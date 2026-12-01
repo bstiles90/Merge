@@ -341,6 +341,9 @@ export interface ConsoleState {
   truePeakCeiling: number;
   /** meters turn from green to yellow here (dBFS): -10 like Waves LV1, -18 like dLive / Wing / M32 / CL */
   meterYellowDb?: number;
+  /** show channels nobody has set up (default name, no input, no plugins) in routing, scenes and
+   *  recall safes; off by default, so only the channels in use are listed */
+  showUnusedChannels?: boolean;
   /** where channel meters read: 0 before gain (raw input), 1 after gain (before plugins, the
    *  default), 2 after plugins (before the fader), 3 after the fader */
   meterPoint?: 0 | 1 | 2 | 3;
