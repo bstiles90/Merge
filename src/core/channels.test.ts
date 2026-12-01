@@ -74,3 +74,24 @@ describe('settings survive the state copy', () => {
     expect(reopened.showUnusedChannels).toBe(true);
   });
 });
+
+describe('reset / clear a channel strip', () => {
+  it('reset keeps the name, colour, input and stereo; everything else is fresh', async () => {
+    const { resetChannel } = await import('./channels');
+    const s = defaultState();
+    const ch = { ...s.channels[0], name: 'Headset', color: '#f00', stereo: true, source: { kind: 'input' as const, deviceChannel: 4, freq: 1000 },
+      inserts: [{ id: 'i1', pluginId: 'vst3:x', bypass: false, params: {} }], gainDb: 12, faderDb: 0, mute: true, dcas: ['dca1'],
+      sends: { bus1: { on: true, levelDb: 0, pre: false } }, rackBypass: true, recallSafe: true };
+    const r = resetChannel(ch as any);
+    expect([r.name, r.color, r.stereo, r.source.kind, r.source.deviceChannel]).toEqual(['Headset', '#f00', true, 'input', 4]);
+    expect([r.inserts.length, r.gainDb, r.faderDb, r.mute, r.dcas.length, Object.keys(r.sends).length, r.rackBypass, r.recallSafe]).toEqual([0, 0, -Infinity, false, 0, 0, undefined, false]);
+  });
+  it('clear makes it an empty, unused channel', async () => {
+    const { clearChannel, isEmptyChannel } = await import('./channels');
+    const s = defaultState();
+    const c = clearChannel({ ...s.channels[0], name: 'Headset', stereo: true } as any);
+    expect(isEmptyChannel(s, c)).toBe(true);
+    expect(c.stereo).toBeUndefined();
+  });
+});
+

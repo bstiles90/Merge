@@ -15,6 +15,7 @@ import { createsLoop } from '../core/plan';
 import { createBus, isCreated, routableBuses } from '../core/buses';
 import { sendNative, useNative } from '../native/bridge';
 import { closeDrawer, openDrawer, toggleRack, useUi } from './uiState';
+import { StripMenu } from './StripMenu';
 
 /** A plugin's name for a rack slot: without the channel-format suffix Waves and others add
  *  ("CLA-76 (m)", "RDeEsser (s)", "Pro-Q 4 (Mono)"); the full name is in the slot's tooltip. */
@@ -561,6 +562,7 @@ const panText = (p: number) => (Math.abs(p) < 0.01 ? 'C' : p < 0 ? `L${Math.roun
 export function Strip({ refr, index }: { refr: StripRef | null; index: number }) {
   const s = useConsole();
   const [bodyRef, faderH] = useHeight<HTMLDivElement>();
+  const [stripMenu, setStripMenu] = useState<DOMRect | null>(null);
   if (!refr) return <div className="strip empty"><div className="strip-num">{index + 1}</div></div>;
 
   const selected = sameRef(s.selected, refr);
@@ -584,7 +586,10 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
     const mr = channelMuteReason(s, ch);
     const link = linkInfo(s, ch.id);
     head = (
-      <div className="strip-head" draggable title="Drag to move this strip" style={{ '--cc': ch.color } as React.CSSProperties}>
+      <div className="strip-head" draggable title="Drag to move this strip · right-click for the strip menu" style={{ '--cc': ch.color } as React.CSSProperties}
+        onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setStripMenu((e.currentTarget as HTMLElement).getBoundingClientRect()); }}>
+        <button className="strip-menu-btn" title="Strip menu: load or save a preset, reset the strip" onClick={(e) => { e.stopPropagation(); setStripMenu((e.currentTarget.parentElement as HTMLElement).getBoundingClientRect()); }}
+          onPointerDown={(e) => e.stopPropagation()} draggable={false} onDragStart={(e) => e.preventDefault()}>▾</button>
         <span className="strip-num">
           {ch.id.replace('ch', '').padStart(2, '0')}
           {link && <span className="link-badge" title={`Stereo linked with ${s.channels.find((c) => c.id === link.partner)?.name}`}>{link.side === 'L' ? '⟦L' : 'R⟧'}</span>}
@@ -593,6 +598,7 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
           {ch.recallSafe && <span className="mini-tag safe">S</span>}
         </span>
         <span className={'strip-name' + (ch.name.length > 9 ? ' long' : '')} title={ch.name}>{ch.name}</span>
+        {stripMenu && <StripMenu ch={ch} anchor={stripMenu} onClose={() => setStripMenu(null)} />}
       </div>
     );
     sections = (

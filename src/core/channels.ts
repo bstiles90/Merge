@@ -62,3 +62,14 @@ export function addChannel(s: ConsoleState, opts: NewChannel = {}): { patch: Par
 export function visibleChannels(s: Pick<ConsoleState, 'channels' | 'clips' | 'showUnusedChannels'>): Channel[] {
   return s.showUnusedChannels ? s.channels : s.channels.filter((c) => !isEmptyChannel(s, c));
 }
+
+/** Reset a channel strip: plugins, gain, polarity, delay, pan, fader, mute, sends, routing,
+ *  groups and safes back to a fresh channel. Its name, colour, input and mono / stereo stay (a
+ *  headset mic stays patched and labelled, ready to be set up again). */
+export function resetChannel(ch: Channel): Channel {
+  const fresh = makeChannel(Number(ch.id.replace(/^ch/, '')));
+  return { ...fresh, name: ch.name, color: ch.color, source: ch.source, ...(ch.stereo ? { stereo: true } : {}), inputMode: ch.inputMode };
+}
+
+/** Clear a channel completely: back to an empty, unused channel (hidden until Show unused). */
+export const clearChannel = (ch: Channel): Channel => makeChannel(Number(ch.id.replace(/^ch/, '')));

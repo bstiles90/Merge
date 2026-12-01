@@ -1563,3 +1563,31 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .splash-skip { align-self: flex-start; margin-top: 8px; font-size: 12px; }
 .through-latency { margin: 6px 0 0; font-size: 12px; color: var(--text-secondary); }
 .through-latency b { color: var(--text-primary); font-weight: var(--fw-semibold, 600); }
+/* the channel strip menu: a ▾ in the header (and right-click the header); the header is a little
+   taller for it, and the sends list is capped (a strip rarely has more than a handful) */
+.strip-head { position: relative; }
+.strip-head { height: 54px; min-height: 54px; } /* every strip, so the rows stay aligned */
+.strip-head:has(.strip-menu-btn) .strip-num { padding-right: 18px; } /* the ▾ sits on the number line; the name keeps the full width */
+.strip-menu-btn { position: absolute; top: 2px; right: 3px; width: 18px; height: 16px; padding: 0; font-size: 10px; line-height: 14px;
+  border-radius: 4px; color: var(--text-secondary); background: transparent; border: 1px solid transparent; cursor: pointer; }
+.strip-menu-btn:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-control); border-color: var(--border-strong); }
+.strip .sec-sends { max-height: 118px; }
+.strip-menu { position: fixed; z-index: 3000; width: 250px; max-height: min(520px, calc(100vh - 16px)); overflow: auto;
+  background: var(--surface-2, #1c1c1f); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: 0 10px 30px #0008;
+  padding: 6px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.sm-title { font-weight: 700; padding: 4px 6px 6px; border-bottom: 1px solid var(--border-subtle); margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sm-section { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-tertiary, #888); padding: 6px 6px 2px; }
+.sm-presets { display: flex; flex-direction: column; gap: 1px; max-height: 220px; overflow: auto; }
+.sm-preset { display: flex; gap: 2px; }
+.sm-item { flex: 1; text-align: left; padding: 5px 8px; border: none; background: transparent; border-radius: 4px; display: flex; justify-content: space-between; gap: 6px; }
+.sm-item:hover:not(:disabled) { background: var(--surface-control); border: none; }
+.sm-n { color: var(--text-tertiary, #888); font-variant-numeric: tabular-nums; }
+.sm-del { width: 26px; padding: 0; border: none; background: transparent; color: var(--text-tertiary, #888); border-radius: 4px; }
+.sm-del.confirm { width: auto; padding: 0 6px; color: var(--mute, #e5484d); }
+.sm-empty { color: var(--text-tertiary, #888); padding: 4px 8px; }
+.sm-search { margin: 2px 4px 4px; }
+.sm-save { display: flex; gap: 4px; padding: 2px 4px 4px; }
+.sm-save input { flex: 1; min-width: 0; }
+.sm-sep { height: 1px; background: var(--border-subtle); margin: 4px 0; }
+.sm-item.danger { color: var(--text-primary); }
+.sm-item.danger.confirm { color: #fff; background: color-mix(in srgb, var(--mute, #e5484d) 70%, transparent); }
