@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { busMuteReason, channelMuteReason, formatDb, soloLabel } from '../core/mix';
 import { defaultParams, getPlugin, type PluginDescriptor } from '../core/plugins';
 import { newId } from '../core/defaults';
-import { PluginPicker } from './PluginPicker';
+import { PluginPicker, SidechainPopover } from './PluginPicker';
 import { linkInfo } from '../core/links';
 import { useConsole } from '../core/store';
 import { setSlotOffline } from '../core/pluginOff';
@@ -201,19 +201,23 @@ export function replaceInsert(list: InsertSlot[], slotId: string, p: PluginDescr
   return list.map((x) => (x.id === slotId ? newInsert(p) : x));
 }
 
-function RackSection({ inserts, onSelect, onAdd, onBypass, onReplace }: {
+function RackSection({ inserts, onSelect, onAdd, onBypass, onReplace, rackBypass, onRackBypass }: {
   inserts?: InsertSlot[];
   onSelect?: () => void;
   onAdd?: (p: PluginDescriptor) => void;
   onBypass?: (slotId: string) => void;
   onReplace?: (slotId: string, p: PluginDescriptor | null) => void;
+  /** the whole rack bypassed, and its switch */
+  rackBypass?: boolean;
+  onRackBypass?: () => void;
 }) {
   const hidden = useUi((u) => u.rackHidden);
   const nativeOn = useNative((st) => st.status === 'connected');
   // redraw only when one of this rack's plugins opens / closes / fails, not on every plugin update
-  useNative((st) => (inserts ?? []).map((x) => { const n = st.inserts[x.id]; return `${n?.editorOpen ? 1 : 0}${n?.loading ? 'l' : ''}${n?.error ?? ''}`; }).join('|'));
+  useNative((st) => (inserts ?? []).map((x) => { const n = st.inserts[x.id]; return `${n?.editorOpen ? 1 : 0}${n?.loading ? 'l' : ''}${n?.sidechain ? 's' : ''}${n?.error ?? ''}`; }).join('|'));
   const native = useNative.getState().inserts;
   const [picker, setPicker] = useState<{ at: DOMRect; slot?: InsertSlot } | null>(null);
+  const [scPop, setScPop] = useState<{ at: DOMRect; slotId: string } | null>(null);
   const clicks = useSlotClicks();
   const openWindow = (ins: InsertSlot) => {
     if (nativeOn && !ins.pluginId.startsWith('builtin.')) sendNative({ type: 'insert.editor', slotId: ins.id, open: !native[ins.id]?.editorOpen });
@@ -227,20 +231,35 @@ function RackSection({ inserts, onSelect, onAdd, onBypass, onReplace }: {
     const open = inserts?.some((x) => native[x.id]?.editorOpen);
     return (
       <div
-        className={'sec sec-rack folded' + (n ? ' used' : '') + (open ? ' open' : '')}
-        title={inserts ? `${n} plugin${n === 1 ? '' : 's'} (rack hidden): click to show the rack` : ''}
+        className={'sec sec-rack folded' + (n ? ' used' : '') + (open ? ' open' : '') + (rackBypass ? ' rack-off' : '')}
+        title={inserts ? `${n} plugin${n === 1 ? '' : 's'}${rackBypass ? ', whole rack bypassed' : ''} (rack hidden): click to show the rack` : ''}
         onClick={(e) => {
           if (!inserts) return;
           e.stopPropagation();
           toggleRack();
         }}
       >
-        {inserts ? (n ? `FX ${n}` : '') : ''}
+        {inserts ? (n ? (rackBypass ? `FX OFF` : `FX ${n}`) : '') : ''}
       </div>
     );
   }
   return (
-    <div className="sec sec-rack">
+    <div className={'sec sec-rack' + (rackBypass ? ' rack-off' : '')}>
+      {inserts && onRackBypass && (
+        <button
+          className={'rack-power' + (rackBypass ? ' off' : '')}
+          role="switch"
+          aria-checked={!rackBypass}
+          title={rackBypass ? 'Whole rack bypassed: click to put every plugin back as it was' : 'Bypass the whole rack (each plugin keeps its own on/off for when it comes back)'}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRackBypass();
+          }}
+        >
+          <i className="rp-dot" />
+          {rackBypass ? 'RACK OFF' : 'RACK'}
+        </button>
+      )}
       {inserts &&
         slots.map((ins, i) => {
           const name = ins ? getPlugin(ins.pluginId)?.name ?? ins.pluginName ?? 'Plugin' : '';
@@ -281,13 +300,24 @@ function RackSection({ inserts, onSelect, onAdd, onBypass, onReplace }: {
                   }}
                 />
               )}
-              {ins?.offline && <span className="rs-off">OFF</span>}
               {ins ? <span className={'rs-name' + (rackName(name).length > 9 ? ' long' : '')}>{rackName(name)}</span> : addable ? '+' : ''}
-              {ins?.sidechain && <span className="rs-sc" title={`Sidechain from ${keyName(ins.sidechain.source)}${ins.sidechain.post ? ' (post fader)' : ''}`}>SC</span>}
+              {ins && !ins.offline && (n?.sidechain || ins.sidechain) && (
+                <span
+                  className={'rs-sc' + (ins.sidechain ? ' on' : '')}
+                  title={ins.sidechain ? `Sidechain from ${keyName(ins.sidechain.source)}${ins.sidechain.post ? ' (post fader)' : ''}: click to change` : 'Sidechain input: click to choose what it listens to'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setScPop({ at: (e.currentTarget as HTMLElement).getBoundingClientRect(), slotId: ins.id });
+                  }}
+                >
+                  SC
+                </span>
+              )}
               {ins?.recallSafe && <span className="rs-lock" title="Recall safe">🔒</span>}
             </div>
           );
         })}
+      {scPop && <SidechainPopover anchor={scPop.at} slotId={scPop.slotId} onClose={() => setScPop(null)} />}
       {picker && (
         <PluginPicker
           anchor={picker.at}
@@ -565,7 +595,7 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
     sections = (
       <>
         <InputSection ch={ch} />
-        <RackSection inserts={ch.inserts} onSelect={select} onBypass={(id) => s.updateChannel(ch.id, { inserts: ch.inserts.map((x) => (x.id === id ? { ...x, bypass: !x.bypass } : x)) })} onAdd={(p) => s.updateChannel(ch.id, { inserts: [...ch.inserts, newInsert(p)] })} onReplace={(id, p) => s.updateChannel(ch.id, (c) => ({ inserts: replaceInsert(c.inserts, id, p) }))} />
+        <RackSection inserts={ch.inserts} rackBypass={ch.rackBypass} onRackBypass={() => s.updateChannel(ch.id, (c) => ({ rackBypass: !c.rackBypass }))} onSelect={select} onBypass={(id) => s.updateChannel(ch.id, { inserts: ch.inserts.map((x) => (x.id === id ? { ...x, bypass: !x.bypass } : x)) })} onAdd={(p) => s.updateChannel(ch.id, { inserts: [...ch.inserts, newInsert(p)] })} onReplace={(id, p) => s.updateChannel(ch.id, (c) => ({ inserts: replaceInsert(c.inserts, id, p) }))} />
         <SendsSection ch={ch} />
         <ChannelOutput ch={ch} />
         <div className="sec sec-pan">
@@ -614,7 +644,7 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
     sections = (
       <>
         <div className="sec sec-input"><div className="sec-src">{b.type === 'mixminus' ? 'N-1' : 'BUS'}</div></div>
-        <RackSection inserts={b.inserts} onSelect={select} onBypass={(id) => s.updateBus(b.id, { inserts: b.inserts.map((x) => (x.id === id ? { ...x, bypass: !x.bypass } : x)) })} onAdd={(p) => s.updateBus(b.id, { inserts: [...b.inserts, newInsert(p)] })} onReplace={(id, p) => s.updateBus(b.id, (x) => ({ inserts: replaceInsert(x.inserts, id, p) }))} />
+        <RackSection inserts={b.inserts} rackBypass={b.rackBypass} onRackBypass={() => s.updateBus(b.id, (x) => ({ rackBypass: !x.rackBypass }))} onSelect={select} onBypass={(id) => s.updateBus(b.id, { inserts: b.inserts.map((x) => (x.id === id ? { ...x, bypass: !x.bypass } : x)) })} onAdd={(p) => s.updateBus(b.id, { inserts: [...b.inserts, newInsert(p)] })} onReplace={(id, p) => s.updateBus(b.id, (x) => ({ inserts: replaceInsert(x.inserts, id, p) }))} />
         {b.type === 'mixminus' ? <SendsSection /> : <SendsSection bus={b} />}
         <BusOutput b={b} />
         <div className="sec sec-pan" />
@@ -677,7 +707,7 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
     sections = (
       <>
         <div className="sec sec-input"><div className="sec-src">PGM</div></div>
-        <RackSection inserts={s.main.inserts} onSelect={select} onBypass={(id) => s.updateMain({ inserts: s.main.inserts.map((x) => (x.id === id ? { ...x, bypass: !x.bypass } : x)) })} onAdd={(p) => s.updateMain({ inserts: [...s.main.inserts, newInsert(p)] })} onReplace={(id, p) => s.updateMain({ inserts: replaceInsert(useConsole.getState().main.inserts, id, p) })} />
+        <RackSection inserts={s.main.inserts} rackBypass={s.main.rackBypass} onRackBypass={() => s.updateMain({ rackBypass: !useConsole.getState().main.rackBypass })} onSelect={select} onBypass={(id) => s.updateMain({ inserts: s.main.inserts.map((x) => (x.id === id ? { ...x, bypass: !x.bypass } : x)) })} onAdd={(p) => s.updateMain({ inserts: [...s.main.inserts, newInsert(p)] })} onReplace={(id, p) => s.updateMain({ inserts: replaceInsert(useConsole.getState().main.inserts, id, p) })} />
         <SendsSection />
         <div className="sec sec-out"><div className="out-pill" title="Main LR goes to the physical outputs patched on the I/O page">Outputs</div></div>
         <div className="sec sec-pan" />

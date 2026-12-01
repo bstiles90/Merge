@@ -15,7 +15,7 @@ import { ConfirmButton, Knob, Toggle, parsePan } from './controls';
 import { addPreset, applyPreset, deletePreset, makePreset, usePresets } from '../core/stripPresets';
 import { ChannelOutput, MonoStereoSwitch, SendRow, keyName, newInsert, replaceInsert, setInsertOffline, useSlotClicks } from './Strip';
 import { TallMeter } from './StripOverview';
-import { PluginPicker } from './PluginPicker';
+import { PluginPicker, SidechainPopover } from './PluginPicker';
 import { useEngineInputs } from './useEngine';
 import { closeDrawer } from './uiState';
 
@@ -76,13 +76,27 @@ function Rack({ ch }: { ch: Channel }) {
   const s = useConsole();
   const nativeOn = useNative((st) => st.status === 'connected');
   // redraw only when one of this rack's plugins opens / closes / fails, not on every plugin update
-  useNative((st) => (ch.inserts ?? []).map((x) => { const n = st.inserts[x.id]; return `${n?.editorOpen ? 1 : 0}${n?.loading ? 'l' : ''}${n?.error ?? ''}`; }).join('|'));
+  useNative((st) => (ch.inserts ?? []).map((x) => { const n = st.inserts[x.id]; return `${n?.editorOpen ? 1 : 0}${n?.loading ? 'l' : ''}${n?.sidechain ? 's' : ''}${n?.error ?? ''}`; }).join('|'));
   const native = useNative.getState().inserts;
   const [picker, setPicker] = useState<{ at: DOMRect; slot?: InsertSlot } | null>(null);
+  const [scPop, setScPop] = useState<{ at: DOMRect; slotId: string } | null>(null);
   const set = (inserts: InsertSlot[]) => s.updateChannel(ch.id, { inserts });
   const clicks = useSlotClicks();
   return (
-    <div className="ins-rack">
+    <div className={'ins-rack' + (ch.rackBypass ? ' rack-off' : '')}>
+      {ch.inserts.length > 0 && (
+        <button
+          className={'rack-power ins-rack-power' + (ch.rackBypass ? ' off' : '')}
+          role="switch"
+          aria-checked={!ch.rackBypass}
+          title={ch.rackBypass ? 'Whole rack bypassed: click to put every plugin back as it was' : 'Bypass the whole rack (each plugin keeps its own on/off)'}
+          onClick={() => s.updateChannel(ch.id, (c) => ({ rackBypass: !c.rackBypass }))}
+        >
+          <i className="rp-dot" />
+          {ch.rackBypass ? 'RACK BYPASSED' : 'RACK ON'}
+        </button>
+      )}
+      {scPop && <SidechainPopover anchor={scPop.at} slotId={scPop.slotId} onClose={() => setScPop(null)} />}
       {Array.from({ length: 8 }, (_, i) => {
         const ins = ch.inserts[i];
         if (!ins)
@@ -106,10 +120,18 @@ function Rack({ ch }: { ch: Channel }) {
                 () => canWin && sendNative({ type: 'insert.editor', slotId: ins.id, open: !n?.editorOpen }),
               )}
             >
-              {ins.offline && <span className="rs-off">OFF</span>}
               {name}
-              {ins.sidechain && <span className="rs-sc" title={`Sidechain from ${keyName(ins.sidechain.source)}${ins.sidechain.post ? ' (post fader)' : ''}`}> SC ← {keyName(ins.sidechain.source)}</span>}
+              {ins.offline && <span className="hint"> (switched off)</span>}
             </button>
+            {!ins.offline && (n?.sidechain || ins.sidechain) && (
+              <button
+                className={'ins-sc' + (ins.sidechain ? ' on' : '')}
+                title={ins.sidechain ? `Sidechain from ${keyName(ins.sidechain.source)}${ins.sidechain.post ? ' (post fader)' : ''}: click to change` : 'Sidechain input: click to choose what it listens to'}
+                onClick={(e) => setScPop({ at: (e.currentTarget as HTMLElement).getBoundingClientRect(), slotId: ins.id })}
+              >
+                {ins.sidechain ? `SC ← ${keyName(ins.sidechain.source)}${ins.sidechain.post ? ' post' : ''}` : 'SC: none'}
+              </button>
+            )}
             <button className={'ins-lock' + (ins.recallSafe ? ' on' : '')} title="Recall safe" onClick={() => set(ch.inserts.map((x) => (x.id === ins.id ? { ...x, recallSafe: !x.recallSafe } : x)))}>
               {ins.recallSafe ? '🔒' : '🔓'}
             </button>

@@ -12,7 +12,7 @@ import { usePluginsVersion } from './NativePanel';
 const fmtLabel = (f: string) => (f === 'builtin' ? 'Built-in' : f.toUpperCase());
 
 /** Sidechain: which strip feeds this plugin's sidechain input (for plugins that have one). */
-function SidechainRow({ slotId }: { slotId: string }) {
+export function SidechainRow({ slotId }: { slotId: string }) {
   const s = useConsole();
   const capable = useNative((st) => !!st.inserts[slotId]?.sidechain);
   const owner = insertOwner(s, slotId);
@@ -150,6 +150,40 @@ export function PluginPicker({ anchor, onPick, onClose, title, onNone, onOpen, c
         })}
         {groups.count > LIMIT && <div className="hint pp-empty">Showing the first {LIMIT}: type to narrow it down.</div>}
       </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** The sidechain choice on its own, from a plugin's SC tag on the strip. */
+export function SidechainPopover({ anchor, slotId, onClose }: { anchor: DOMRect; slotId: string; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const name = useNative((st) => st.inserts[slotId]?.name);
+  const [pos, setPos] = useState({ left: anchor.right + 6, top: anchor.top });
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    let left = anchor.right + 6, top = anchor.top - 8;
+    if (left + r.width > innerWidth - 8) left = Math.max(8, anchor.left - r.width - 6);
+    if (top + r.height > innerHeight - 8) top = Math.max(8, innerHeight - r.height - 8);
+    setPos({ left, top: Math.max(8, top) });
+  }, [anchor]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onDown = (e: PointerEvent) => box.current && !box.current.contains(e.target as Node) && onClose();
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [onClose]);
+  return createPortal(
+    <div ref={box} className="plugin-picker sc-pop" style={{ left: pos.left, top: pos.top }} role="dialog" aria-label="Sidechain">
+      <div className="pp-title">{name ? `${name}: sidechain` : 'Sidechain'}</div>
+      <SidechainRow slotId={slotId} />
+      <p className="hint sc-pop-hint">The strip this plugin listens to, after that strip's plugins. Pre: before its fader. Post: after its fader and mute.</p>
     </div>,
     document.body,
   );

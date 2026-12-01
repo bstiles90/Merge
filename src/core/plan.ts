@@ -18,12 +18,12 @@ export interface PlanInsert {
 }
 
 /** A strip's plugins for the engine; with its sidechain key when one is chosen (and still allowed). */
-const inserts = (list: InsertSlot[], s?: ConsoleState, owner?: InsertOwner): PlanInsert[] =>
+const inserts = (list: InsertSlot[], s?: ConsoleState, owner?: InsertOwner, rackOff = false): PlanInsert[] =>
   s?.safeMode
     ? [] // safe mode: nothing loaded
     : list.filter((i) => !i.offline).map((i) => {
         const sc = s && owner ? planSidechain(s, owner, i) : undefined;
-        return { id: i.id, pluginId: i.pluginId, bypass: i.bypass || !!s?.pluginsBypassed, ...(sc ? { sc } : {}) };
+        return { id: i.id, pluginId: i.pluginId, bypass: i.bypass || rackOff || !!s?.pluginsBypassed, ...(sc ? { sc } : {}) };
       });
 const r = (x: number) => Math.round(x * 1e6) / 1e6; // keep the JSON small and stable
 
@@ -111,7 +111,7 @@ export function buildMixPlan(s: ConsoleState) {
         ...(ch.inputMode === 'playback' ? { clips: playbackClips(s, ch.id) } : {}),
         gain: r(dbToGain(ch.gainDb) * (ch.phaseInvert ? -1 : 1)),
         delayMs: ch.delayMs,
-        inserts: inserts(ch.inserts, s, { kind: 'channel', id: ch.id }),
+        inserts: inserts(ch.inserts, s, { kind: 'channel', id: ch.id }, !!ch.rackBypass),
         pan: ch.pan,
         post: r(g.post),
         main: ch.mainAssign ? 1 : 0,
@@ -134,13 +134,13 @@ export function buildMixPlan(s: ConsoleState) {
         cuePre: b.solo && solo && pfl ? 1 : 0,
         cuePost: b.solo && solo && !pfl ? 1 : 0,
         delayMs: b.delayMs,
-        inserts: inserts(b.inserts, s, { kind: 'bus', id: b.id }),
+        inserts: inserts(b.inserts, s, { kind: 'bus', id: b.id }, !!b.rackBypass),
         to: busTarget(s, b.id),
         ...(b.sends && Object.keys(b.sends).length ? { sends: busSends(s, b, busMuteReason(s, b).muted || soloSilences(s, 'bus', b.id)) } : {}),
       };
     }),
     busOrder: busOrder(s),
-    main: { out: r(computeMainGain(s)), delayMs: s.main.delayMs, inserts: inserts(s.main.inserts, s, { kind: 'main' }) },
+    main: { out: r(computeMainGain(s)), delayMs: s.main.delayMs, inserts: inserts(s.main.inserts, s, { kind: 'main' }, !!s.main.rackBypass) },
     monitor: {
       source: solo ? 'cue' : s.monitor.source,
       gain: r(computeMonitorGain(s) * (s.talkback.active ? dbToGain(-20) : 1)),

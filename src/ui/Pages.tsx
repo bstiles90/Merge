@@ -6,6 +6,7 @@ import { createdBuses } from '../core/buses';
 import { LAYER_SLOTS, newId, PALETTE } from '../core/defaults';
 import { setLayout, toggleRack, useUi, type LayoutPref } from './uiState';
 import { addToPage, deletePage, focusedLayerId, moveSlot } from '../core/layers';
+import { addChannel } from '../core/channels';
 import { useConsole } from '../core/store';
 import type { Layer, StripRef } from '../core/types';
 import { ColorPicker } from './Detail';
@@ -61,6 +62,7 @@ export const FaderHeight = createContext(230);
 export const useFaderHeight = () => useContext(FaderHeight);
 
 export function PageKeys({ editing, setEditing }: { editing: boolean; setEditing: (b: boolean) => void }) {
+  const [adding, setAdding] = useState(false);
   const layoutPref = useUi((u) => u.layout);
   const rackHidden = useUi((u) => u.rackHidden);
   const s = useConsole();
@@ -149,6 +151,13 @@ export function PageKeys({ editing, setEditing }: { editing: boolean; setEditing
           );
         })}
       </div>
+      {adding ? (
+        <NewChannelForm onDone={() => setAdding(false)} />
+      ) : (
+        <button className="new-channel" title="Add a new input channel strip to this page (mono or stereo)" onClick={() => setAdding(true)}>
+          + Channel
+        </button>
+      )}
       <div className="pages-actions">
         <button
           className="link-btn new-page"
@@ -159,7 +168,7 @@ export function PageKeys({ editing, setEditing }: { editing: boolean; setEditing
             setEditing(true);
           }}
         >
-          + New
+          + Page
         </button>
         <button className={'link-btn edit-pages' + (editing ? ' on' : '')} onClick={() => setEditing(!editing)}>
           {editing ? 'Done' : 'Edit'}
@@ -261,6 +270,35 @@ export function FaderBank({ editing, bank = 'A' }: { editing: boolean; bank?: 'A
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** A new channel strip from scratch: name, mono or stereo; it lands on the page in focus. */
+function NewChannelForm({ onDone }: { onDone: () => void }) {
+  const s = useConsole();
+  const [name, setName] = useState('');
+  const [stereo, setStereo] = useState(false);
+  const [err, setErr] = useState('');
+  const add = () => {
+    const { patch, id } = addChannel(s, { name, stereo });
+    if (!id) return setErr('All 64 channels are in use: free one up first (take it off its page and reset its name).');
+    s.update(() => patch);
+    onDone();
+  };
+  return (
+    <div className="new-channel-form" onKeyDown={(e) => { if (e.key === 'Escape') onDone(); }}>
+      <input autoFocus value={name} placeholder="Name" aria-label="New channel name" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
+      <div className="row">
+        <button className={'chip' + (!stereo ? ' on' : '')} onClick={() => setStereo(false)}>Mono</button>
+        <button className={'chip' + (stereo ? ' on' : '')} onClick={() => setStereo(true)}>Stereo</button>
+      </div>
+      {err && <div className="hint err">{err}</div>}
+      <div className="row">
+        <button className="go" onClick={add}>Add</button>
+        <button onClick={onDone}>Cancel</button>
+      </div>
+      <div className="hint">Fader starts down. Set its input in the inspector.</div>
     </div>
   );
 }

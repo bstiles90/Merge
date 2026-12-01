@@ -69,6 +69,8 @@ export interface Channel {
   phaseInvert: boolean;
   delayMs: number;
   inserts: InsertSlot[];
+  /** the whole plugin rack bypassed (each plugin keeps its own bypass for when it comes back) */
+  rackBypass?: boolean;
   pan: number; // -1..1 (balance on a stereo channel)
   /** stereo channel: two inputs (L/R) through the whole strip; pan works as balance */
   stereo?: boolean;
@@ -103,6 +105,8 @@ export interface Bus {
   solo: boolean;
   delayMs: number;
   inserts: InsertSlot[];
+  /** the whole plugin rack bypassed */
+  rackBypass?: boolean;
   muteGroups: MuteGroupId[];
   recallSafe: boolean;
   safe?: SafeSet;
@@ -123,6 +127,8 @@ export interface Main {
   mute: boolean;
   delayMs: number;
   inserts: InsertSlot[];
+  /** the whole plugin rack bypassed */
+  rackBypass?: boolean;
 }
 
 export interface Dca {

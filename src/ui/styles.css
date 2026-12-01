@@ -1271,8 +1271,7 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .load-text { position: relative; padding: 0 8px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 
 /* plugin switched off (not loaded, settings kept), e.g. after it crashed Merge */
-.rack-slot.offline, .ins-slot.offline .ins-name { opacity: 0.55; text-decoration: line-through; text-decoration-color: rgba(255, 255, 255, 0.35); }
-.rs-off { display: inline-block; margin-right: 4px; padding: 0 3px; border-radius: 2px; font-size: 8px; font-weight: 700; letter-spacing: 0.04em; background: #7a2b2b; color: #fff; text-decoration: none; }
+.ins-slot.offline .ins-name { opacity: 0.55; text-decoration: line-through; text-decoration-color: rgba(255, 255, 255, 0.35); }
 .pp-item.pp-turnon .pp-name { color: #7fd18b; }
 
 /* control surfaces */
@@ -1315,7 +1314,7 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .pp-sidechain select { flex: 1; min-width: 0; }
 .pp-sc-label { font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--text-secondary); }
 /* a rack slot whose plugin is keyed from another strip */
-.rs-sc { flex: 0 0 auto; font-size: 7px; font-weight: 800; color: var(--accent); margin-left: 2px; }
+
 
 /* ---- Emergency state chips and console lock */
 .emergency-chip { background: var(--mute); border-color: var(--mute); color: #fff; font-weight: 700; letter-spacing: 0.06em; font-size: var(--fs-sm); white-space: nowrap; }
@@ -1349,3 +1348,41 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .soak-verdict { font-weight: 800; padding: 4px 10px; border-radius: 6px; color: #fff; }
 .soak-verdict.ok { background: #0aac23; }
 .soak-verdict.bad { background: #dc3c3d; }
+
+/* ---- Rack slots: the name gets the room. Switched off (not loaded) = dashed outline and a hollow
+   red ring, no label; bypassed = hollow dot, dimmed. */
+.sec-rack .rack-slot .rs-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rack-slot.offline { background: transparent; color: var(--text-tertiary); box-shadow: inset 0 0 0 1px var(--border); outline: none; font-style: italic; text-decoration: none; opacity: 1; }
+.rack-slot.offline { background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgba(255, 255, 255, 0.04) 4px 8px); }
+.rack-slot.offline .rs-dot::after { background: transparent; box-shadow: none; border: 1.2px solid var(--mute); left: 2.5px; top: 2.5px; }
+/* SC tag: every plugin with a sidechain input; lit when a key is chosen */
+/* a corner badge, so the plugin name keeps the slot's width */
+.sec-rack .rack-slot { position: relative; }
+.sec-rack .rack-slot:has(.rs-sc) { padding-right: 11px; }
+.rs-sc { position: absolute; top: 1px; right: 1px; bottom: 1px; width: 10px; display: flex; align-items: center; justify-content: center; border-radius: 2px; font-size: 5.5px; font-weight: 800; letter-spacing: -0.2px; line-height: 1; color: var(--text-tertiary); box-shadow: inset 0 0 0 1px var(--border); cursor: pointer; writing-mode: vertical-rl; text-orientation: upright; }
+.rs-sc:hover { color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--text-tertiary); }
+.rs-sc.on { color: #1a1a1a; background: var(--accent); box-shadow: none; }
+/* whole-rack switch */
+.rack-power { flex: 0 0 auto; white-space: nowrap; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 4px; height: 12px; padding: 0 4px; margin-bottom: 1px; border-radius: var(--r-xs); font-size: 7.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--text-tertiary); background: transparent; border: 0; box-shadow: none; cursor: pointer; }
+.rack-power:hover { color: var(--text-primary); background: var(--surface-well); }
+.rack-power .rp-dot { width: 5px; height: 5px; border-radius: 50%; background: #9d8cff; }
+.rack-power.off { color: #fff; background: var(--mute); }
+.rack-power.off .rp-dot { background: transparent; border: 1px solid #fff; }
+.sec-rack.rack-off .rack-slot.used { opacity: 0.4; }
+.sec-rack.folded.rack-off { color: #fff; background: var(--mute); }
+.sc-pop { width: 280px; }
+.sc-pop .pp-title { font-size: 12px; font-weight: 700; padding: 2px 4px; }
+.sc-pop .pp-sidechain { border-bottom: 0; padding: 4px; }
+.sc-pop-hint { margin: 0; padding: 0 4px 2px; font-size: var(--fs-sm); }
+/* ---- New channel strip */
+.new-channel { width: 100%; margin-top: 6px; font-weight: 700; font-size: var(--fs-sm); padding: 6px 4px; color: #7fd18f; background: var(--surface-control); border: 1px dashed var(--border); }
+.new-channel:hover { background: var(--surface-raised); }
+.new-channel-form { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 6px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-control); }
+.new-channel-form input { width: 100%; min-width: 0; }
+.new-channel-form .row { gap: 4px; flex-wrap: wrap; }
+.new-channel-form .row > button { flex: 1; padding: 3px 4px; font-size: var(--fs-sm); }
+.new-channel-form .hint { font-size: 10px; line-height: 1.3; }
+.ins-rack-power { width: 100%; height: 18px; font-size: 9px; margin-bottom: 4px; justify-content: flex-start; padding: 0 6px; }
+.ins-rack.rack-off .ins-slot.used { opacity: 0.45; }
+.ins-sc { flex: 0 0 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: 700; padding: 2px 6px; color: var(--text-secondary); background: transparent; border: 1px solid var(--border); }
+.ins-sc.on { color: #1a1a1a; background: var(--accent); border-color: var(--accent); }
