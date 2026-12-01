@@ -114,6 +114,8 @@ export interface Bus {
   /** the whole plugin rack bypassed */
   rackBypass?: boolean;
   muteGroups: MuteGroupId[];
+  /** DCAs this bus belongs to (any strip can be in a DCA: channels, groups, auxes, FX returns) */
+  dcas?: DcaId[];
   recallSafe: boolean;
   safe?: SafeSet;
   /** where the bus goes after its fader: Main LR, another bus, or nowhere (physical outputs only) */

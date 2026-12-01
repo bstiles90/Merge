@@ -1542,3 +1542,6 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .rg-direct select.on { border-width: 1.5px; border-style: solid; color: var(--text-primary); }
 .direct-out { gap: 6px; flex-wrap: wrap; }
 .direct-out select { font-size: 12px; max-width: 170px; }
+/* a lit matrix cell stays lit under the pointer (the generic button hover used to grey it out) */
+.cell.on:hover:not(:disabled) { background: var(--plugin); border-color: var(--plugin); filter: brightness(1.15); }
+.cell.mg.on:hover:not(:disabled) { background: var(--mute); border-color: var(--mute); }

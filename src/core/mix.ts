@@ -72,23 +72,29 @@ export function channelMuteReason(s: Pick<ConsoleState, 'muteGroups' | 'dcas'>, 
   return { muted: ch.mute || groups.length > 0 || dcas.length > 0, self: ch.mute, groups, dcas };
 }
 
-export function busMuteReason(s: Pick<ConsoleState, 'muteGroups'>, bus: Bus): MuteReason {
+export function busMuteReason(s: Pick<ConsoleState, 'muteGroups' | 'dcas'>, bus: Bus): MuteReason {
   const groups = bus.muteGroups.filter((g) => s.muteGroups.find((m) => m.id === g)?.active);
-  return { muted: bus.mute || groups.length > 0, self: bus.mute, groups, dcas: [] };
+  const dcas = (bus.dcas ?? []).filter((d) => s.dcas.find((x) => x.id === d)?.mute);
+  return { muted: bus.mute || groups.length > 0 || dcas.length > 0, self: bus.mute, groups, dcas };
 }
 
-/** Channel fader level after DCA offsets are applied (dB). */
-export function channelEffectiveFaderDb(s: Pick<ConsoleState, 'dcas'>, ch: Channel): number {
-  if (!isFinite(ch.faderDb)) return NEG_INF;
-  let db = ch.faderDb;
-  for (const id of ch.dcas) {
+/** A fader level after its DCAs' offsets are applied (dB); any DCA at -inf silences it. */
+export function effectiveFaderDb(s: Pick<ConsoleState, 'dcas'>, faderDb: number, dcaIds: readonly string[]): number {
+  if (!isFinite(faderDb)) return NEG_INF;
+  let db = faderDb;
+  for (const id of dcaIds) {
     const d = s.dcas.find((x) => x.id === id);
     if (!d) continue;
     if (!isFinite(d.faderDb)) return NEG_INF;
     db += d.faderDb;
   }
-  return Math.min(db, 10 + 10 * Math.max(1, ch.dcas.length));
+  return Math.min(db, 10 + 10 * Math.max(1, dcaIds.length));
 }
+
+/** Channel fader level after DCA offsets are applied (dB). */
+export const channelEffectiveFaderDb = (s: Pick<ConsoleState, 'dcas'>, ch: Channel) => effectiveFaderDb(s, ch.faderDb, ch.dcas);
+/** Bus fader level after DCA offsets are applied (dB). */
+export const busEffectiveFaderDb = (s: Pick<ConsoleState, 'dcas'>, b: Bus) => effectiveFaderDb(s, b.faderDb, b.dcas ?? []);
 
 export interface ChannelGains {
   /** post-fader gain into the main bus (0 if muted or unassigned) */
@@ -220,7 +226,7 @@ export function computeChannelGains(s: ConsoleState, ch: Channel): ChannelGains 
 
 export function computeBusGain(s: ConsoleState, bus: Bus): { out: number; cue: number } {
   const mute = busMuteReason(s, bus).muted || soloSilences(s, 'bus', bus.id);
-  const out = mute ? 0 : dbToGain(bus.faderDb);
+  const out = mute ? 0 : dbToGain(busEffectiveFaderDb(s, bus));
   return { out, cue: bus.solo && !soloInPlace(s) ? (s.monitor.soloMode === 'pfl' ? 1 : out) : 0 };
 }
 

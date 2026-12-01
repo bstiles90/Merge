@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { routableBuses } from '../core/buses';
+import { createdBuses, routableBuses } from '../core/buses';
 import { defaultParams, getPlugin, listPlugins } from '../core/plugins';
 import { newId, PALETTE } from '../core/defaults';
 import { useConsole } from '../core/store';
@@ -385,6 +385,20 @@ function BusDetail({ id }: { id: string }) {
         </div>
       </div>
       <div className="section">
+        <div className="section-title">DCAs</div>
+        <div className="chips">
+          {s.dcas.map((d) => {
+            const on = (b.dcas ?? []).includes(d.id);
+            return (
+              <button key={d.id} className={'chip' + (on ? ' on' : '')} style={on ? { background: d.color } : undefined}
+                onClick={() => up({ dcas: on ? (b.dcas ?? []).filter((x) => x !== d.id) : [...(b.dcas ?? []), d.id] })}>
+                {d.name}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="section">
         <div className="section-title">Sends on fader</div>
         <p className="hint">Channels sending to {b.name}:</p>
         <div className="chips">
@@ -424,6 +438,15 @@ function DcaDetail({ id }: { id: string }) {
               {c.name}
             </button>
           ))}
+          {createdBuses(s).map((b) => {
+            const on = (b.dcas ?? []).includes(id);
+            return (
+              <button key={b.id} className={'chip' + (on ? ' on' : '')} style={on ? { background: b.color } : undefined} title="Bus"
+                onClick={() => s.updateBus(b.id, (x) => ({ dcas: on ? (x.dcas ?? []).filter((y) => y !== id) : [...(x.dcas ?? []), id] }))}>
+                {b.name}
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

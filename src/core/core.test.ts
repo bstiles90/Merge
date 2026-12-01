@@ -161,4 +161,26 @@ describe('DCAs control level and mute (what the engine gets)', () => {
     s = runAction(s, { type: 'dca.mute.toggle', args: { id: 'dca1' } });
     expect(post(s)).toBe(0);
   });
+  it('buses (groups, auxes, FX returns) can be in a DCA too: level and mute follow it', async () => {
+    const { buildMixPlan } = await import('./plan');
+    const { dbToGain } = await import('./mix');
+    let s = defaultState();
+    s = { ...s, buses: s.buses.map((b) => (b.id === 'bus2' ? { ...b, created: true, faderDb: 0, mute: false, muteGroups: [], dcas: ['dca2'] } : b)) };
+    const out = (st: typeof s) => buildMixPlan(st).buses.find((b) => b.id === 'bus2')!.out;
+    const unity = out(s);
+    expect(unity).toBeCloseTo(1, 4);
+    s = runAction(s, { type: 'dca.fader.set', args: { id: 'dca2', db: -6 } });
+    expect(out(s)).toBeCloseTo(dbToGain(-6), 4);
+    s = runAction(s, { type: 'dca.mute.toggle', args: { id: 'dca2' } });
+    expect(out(s)).toBe(0);
+  });
+
+  it('a scene recalls which DCAs a bus is in', () => {
+    let s = defaultState();
+    s = { ...s, buses: s.buses.map((b) => (b.id === 'bus2' ? { ...b, dcas: ['dca1'] } : b)) };
+    const scene = { id: 'sc', name: 'A', snapshot: takeSnapshot(s) } as any;
+    s = { ...s, buses: s.buses.map((b) => (b.id === 'bus2' ? { ...b, dcas: [] } : b)) };
+    s = applyScene(s, scene);
+    expect(s.buses.find((b) => b.id === 'bus2')!.dcas).toEqual(['dca1']);
+  });
 });

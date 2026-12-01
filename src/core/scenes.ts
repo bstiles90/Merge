@@ -81,7 +81,7 @@ function recallBus(cur: Bus, saved: Bus, scene: Scene): Bus {
     ...(safe('mute') ? {} : { mute: saved.mute }),
     ...(safe('sends') ? {} : { sends: saved.sends }),
     ...(safe('routing') ? {} : { output: saved.output }),
-    ...(safe('groups') ? {} : { muteGroups: saved.muteGroups }),
+    ...(safe('groups') ? {} : { muteGroups: saved.muteGroups, dcas: saved.dcas ?? [] }),
     ...(safe('inserts') ? {} : { inserts: scopeSlots(scene, cur.inserts, mergeInserts(cur.inserts, saved.inserts)) }),
     ...(safe('name') ? {} : { name: saved.name, color: saved.color }),
     // never recalled: whether the bus exists, its type, solo, the safes

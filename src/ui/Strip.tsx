@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { busMuteReason, channelEffectiveFaderDb, channelMuteReason, formatDb, soloLabel } from '../core/mix';
+import { busMuteReason, channelEffectiveFaderDb, busEffectiveFaderDb, channelMuteReason, formatDb, soloLabel } from '../core/mix';
 import { defaultParams, getPlugin, type PluginDescriptor } from '../core/plugins';
 import { newId } from '../core/defaults';
 import { PluginPicker } from './PluginPicker';
@@ -666,7 +666,11 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
       </>
     );
     meter = <><MeterScale height={faderH} /><Meter id={b.id} height={faderH} stereo /></>;
-    fader = <Fader db={b.faderDb} onChange={(db) => setStripFader(refr, db)} color={b.color} height={faderH} />;
+    // LV1-style ghost cap, as on channels: where the bus really sits once its DCAs are applied
+    const bDcaOff = (b.dcas ?? []).map((id) => s.dcas.find((d) => d.id === id)).filter((d) => d && d.faderDb !== 0);
+    const bGhost = bDcaOff.length ? busEffectiveFaderDb(s, b) : undefined;
+    const bGhostTitle = bDcaOff.length ? `With ${bDcaOff.map((d) => `${d!.name} (${formatDb(d!.faderDb)} dB)`).join(', ')}: ${formatDb(bGhost ?? -Infinity)} dB` : undefined;
+    fader = <Fader db={b.faderDb} onChange={(db) => setStripFader(refr, db)} color={b.color} height={faderH} ghostDb={bGhost} ghostTitle={bGhostTitle} />;
     dbText = formatDb(b.faderDb);
     mute = (
       <button className={'mute-btn' + (b.mute ? ' on' : '') + (mr.muted && !mr.self ? ' group' : '')} onClick={() => s.dispatch({ type: 'bus.mute.toggle', args: { id: b.id } })}>
@@ -676,7 +680,7 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
   } else if (refr.kind === 'dca') {
     const d = s.dcas.find((x) => x.id === refr.id);
     if (!d) return null;
-    const members = s.channels.filter((c) => c.dcas.includes(d.id));
+    const members: { name: string }[] = [...s.channels.filter((c) => c.dcas.includes(d.id)), ...s.buses.filter((b) => isCreated(b) && (b.dcas ?? []).includes(d.id))];
     cls += ' dca';
     head = (
       <div className="strip-head" draggable title="Drag to move this strip" style={{ '--cc': d.color } as React.CSSProperties}>
@@ -686,7 +690,7 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
     );
     sections = (
       <>
-        <div className="sec sec-input"><div className="sec-src" title={members.map((m) => m.name).join(', ')}>{members.length} CH</div></div>
+        <div className="sec sec-input"><div className="sec-src" title={members.map((m) => m.name).join(', ')}>{members.length} {members.length === 1 ? 'STRIP' : 'STRIPS'}</div></div>
         <RackSection />
         <SendsSection />
         <div className="sec sec-out" />
