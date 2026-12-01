@@ -23,6 +23,7 @@ import { MultitrackImport } from './MultitrackImport';
 import { IntelligenceView } from './IntelligenceView';
 import { toggleNative } from './NativePanel';
 import { Splash } from './Splash';
+import { describeThroughput, throughLatency } from '../core/latency';
 import { chipState, perfBadReason, perfHoldMs } from './perfChip';
 
 type Tab = 'mix' | 'timeline' | 'scenes' | 'setup' | 'io' | 'intel';
@@ -89,6 +90,7 @@ function stripName(id: string) {
 /** Engine status and DSP chip with a quick audio menu. */
 function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
   const native = useNative(useShallow((st) => ({ status: st.status, url: st.url, device: st.device, perf: st.perf })));
+  const mainDelayMs = useConsole((s) => s.main.delayMs);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -195,6 +197,10 @@ function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
                       Delay compensation: <b style={over ? { color: 'var(--mute, #e5484d)' } : undefined}>{Math.round((1000 * native.perf.pdc) / sr)} ms</b>
                       {over ? ` — over the ${Math.round((1000 * (native.perf.pdcCap ?? 0)) / sr)} ms limit: paths out of time` : ''}
                     </div>
+                    {(() => {
+                      const t = throughLatency(native.device.latencyMs, native.perf.pdc, sr, mainDelayMs);
+                      return t ? <div title="Input to Main LR out: the audio delay to set in the video switcher (confirm once with a clap or sync test)">Through Merge: <b>{describeThroughput(t)}</b></div> : null;
+                    })()}
                     {!!native.perf.latent?.length && (
                       <div className="hint">{native.perf.latent.map(([name, strip, n]) => `${name} (${stripName(strip)}) ${Math.round((1000 * n) / sr)} ms`).join(' · ')}</div>
                     )}

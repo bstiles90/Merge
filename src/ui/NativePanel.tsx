@@ -2,6 +2,8 @@ import { useState, useSyncExternalStore } from 'react';
 import { listPlugins, onPluginsChange, pluginsVersion } from '../core/plugins';
 import { connectNative, disconnectNative, sendNative, useNative } from '../native/bridge';
 import { getEngine } from '../audio/engine';
+import { describeThroughput, throughLatency } from '../core/latency';
+import { useConsole } from '../core/store';
 import { EMBEDDED } from '../native/embedded';
 
 export function usePluginsVersion() {
@@ -30,6 +32,8 @@ export function NativePanel() {
   usePluginsVersion();
   const connected = n.status === 'connected';
   const d = n.device;
+  const mainDelayMs = useConsole((s) => s.main.delayMs);
+  const through = d ? throughLatency(d.latencyMs, n.pdc, d.sampleRate, mainDelayMs) : undefined;
   const type = d?.types.find((t) => t.name === d.deviceType) ?? d?.types[0];
   const setDevice = (patch: object) => sendNative({ type: 'device.set', deviceType: d?.deviceType ?? type?.name, ...patch });
 
@@ -97,6 +101,11 @@ export function NativePanel() {
             {d.latencyMs !== undefined && ` · round-trip ≈ ${d.latencyMs.toFixed(1)} ms`}
             {n.pdc > 0 && ` · plugin delay compensation ${n.pdc} samples (${((n.pdc / d.sampleRate) * 1000).toFixed(1)} ms)`}
           </p>
+          {through && (
+            <p className="through-latency" title="How late the program leaves Merge compared with when its inputs came in: set this as the audio delay in the video switcher (or delay the video by it) to line sound up with picture. Reported by the interface driver; confirm once with a clap or sync test.">
+              Input → Main LR out: <b>{describeThroughput(through)}</b>
+            </p>
+          )}
 
         </>
       )}
