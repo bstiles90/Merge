@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#262a33"/>
+      <stop offset="1" stop-color="#0d0f13"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.02"/>
+    </linearGradient>
+    <linearGradient id="cap" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f4f6f9"/>
+      <stop offset="1" stop-color="#b9bfc9"/>
+    </linearGradient>
+    <linearGradient id="flow" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#0090ff" stop-opacity="0.0"/>
+      <stop offset="0.35" stop-color="#0090ff" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#3ee0c0"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="14" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <!-- macOS icon grid: 824 x 824 body, 100 px margin -->
+  <g filter="url(#shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+    <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  </g>
+  <!-- three fader slots -->
+  <g fill="#05060a" opacity="0.9">
+    <rect x="292" y="250" width="22" height="524" rx="11"/>
+    <rect x="501" y="250" width="22" height="524" rx="11"/>
+    <rect x="710" y="250" width="22" height="524" rx="11"/>
+  </g>
+  <!-- the outer channels merge into the middle one -->
+  <g fill="none" stroke="url(#flow)" stroke-width="20" stroke-linecap="round" filter="url(#glow)">
+    <path d="M303 610 C 303 470, 512 470, 512 340"/>
+    <path d="M721 560 C 721 450, 512 450, 512 340"/>
+    <path d="M512 660 L 512 340"/>
+  </g>
+  <!-- fader caps -->
+  <g>
+    <rect x="243" y="582" width="120" height="58" rx="12" fill="url(#cap)"/>
+    <rect x="263" y="609" width="80" height="5" rx="2.5" fill="#20242c"/>
+    <rect x="452" y="310" width="120" height="58" rx="12" fill="url(#cap)"/>
+    <rect x="472" y="337" width="80" height="5" rx="2.5" fill="#0090ff"/>
+    <rect x="661" y="532" width="120" height="58" rx="12" fill="url(#cap)"/>
+    <rect x="681" y="559" width="80" height="5" rx="2.5" fill="#20242c"/>
+  </g>
+</svg>

@@ -41,6 +41,8 @@ juce_add_gui_app(MergeEngine
   COMPANY_NAME "Merge"
   BUNDLE_ID "${MERGE_BUNDLE_ID}"
   VERSION ${PROJECT_VERSION}
+  # app icon: JUCE makes the macOS .icns and the Windows .ico from this 1024x1024 PNG
+  ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/resources/icon.png"
   # Audio-interface inputs on macOS need the microphone permission
   MICROPHONE_PERMISSION_ENABLED TRUE
   MICROPHONE_PERMISSION_TEXT "${MERGE_MIC_TEXT}"
