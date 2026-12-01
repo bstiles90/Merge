@@ -46,3 +46,16 @@ describe('hiding unused channels', () => {
     expect(visibleChannels({ ...s, showUnusedChannels: true }).length).toBe(64);
   });
 });
+
+describe('48 buses and 16 DCAs, always', () => {
+  it('a new show has them, and an older show is padded', () => {
+    const s = defaultState();
+    expect(s.buses.length).toBe(48);
+    expect(s.dcas.length).toBe(16);
+    const old = { ...s, dcas: s.dcas.slice(0, 8).map((d, i) => (i === 0 ? { ...d, name: 'Band' } : d)) };
+    const opened = parseShow(serializeShow(old));
+    expect(opened.dcas.length).toBe(16);
+    expect(opened.dcas[0].name).toBe('Band');
+    expect(opened.dcas.map((d) => d.id)).toEqual(Array.from({ length: 16 }, (_, i) => `dca${i + 1}`));
+  });
+});

@@ -1,4 +1,4 @@
-// Buses: 64 slots, but only the ones you create show up in routing, sends and outputs.
+// Buses: 48 stereo slots, but only the ones you create show up in routing, sends and outputs.
 import { LAYER_SLOTS } from './defaults';
 import type { Bus, BusRole, ConsoleState } from './types';
 

@@ -11,9 +11,11 @@ import type {
 
 /** The console has 64 input channels, always (like an LV1): empty ones cost nothing in the engine. */
 export const NUM_CHANNELS = 64;
-/** Every bus can be a group, an aux/FX send or a feed: routing decides (like Logic's 64 buses). */
-export const NUM_BUSES = 64;
-export const NUM_DCAS = 8;
+/** 48 stereo buses, always (like a console's aux count); every bus can be a group, an aux/FX send
+ *  or a feed: routing decides. Only the ones in use show in routing, sends and outputs. */
+export const NUM_BUSES = 48;
+/** 16 DCAs */
+export const NUM_DCAS = 16;
 export const NUM_MUTE_GROUPS = 8;
 export const LAYER_SLOTS = 16;
 export const NUM_USER_KEYS = 16;
@@ -99,7 +101,7 @@ export function defaultLayers(): Layer[] {
     { id: 'L7', name: 'Inputs 49-64', color: PALETTE[8], slots: pad(range(49, 64).map(ch)) },
     // new buses are added to this page as they're created
     { id: 'L4', name: 'Buses', color: PALETTE[5], slots: pad([bus(1), bus(7), bus(8), null, null, null, null, null, null, null, null, null, null, null, null, { kind: 'main' }]) },
-    { id: 'L5', name: 'DCAs', color: PALETTE[7], slots: pad([...range(1, 8).map(dca), null, null, null, null, null, null, null, { kind: 'main' }]) },
+    { id: 'L5', name: 'DCAs', color: PALETTE[7], slots: pad(range(1, 16).map(dca)) },
   ];
 }
 

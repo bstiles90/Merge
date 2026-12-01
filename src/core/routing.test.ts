@@ -10,10 +10,10 @@ const withBuses = (s: ConsoleState, patch: Record<string, Partial<ConsoleState['
 });
 
 describe('routing', () => {
-  it('has 64 buses; new buses go to Main LR, the demo feeds (1-8) go nowhere', () => {
+  it('has 48 buses; new buses go to Main LR, the demo feeds (1-8) go nowhere', () => {
     const s = defaultState();
     expect(s.buses.length).toBe(NUM_BUSES);
-    expect(NUM_BUSES).toBe(64);
+    expect(NUM_BUSES).toBe(48);
     expect(s.buses[0].output).toBe('none');
     expect(s.buses[20].output).toBe('main');
   });
@@ -44,7 +44,7 @@ describe('routing', () => {
     expect([busTarget(looped, 'bus9'), busTarget(looped, 'bus10')]).toContain('');
   });
 
-  it('an older show keeps its 8 buses as feeds and gets the other 56', () => {
+  it('an older show keeps its 8 buses as feeds and gets the other 40', () => {
     const old = JSON.parse(serializeShow(defaultState()));
     old.show.buses = old.show.buses.slice(0, 8).map((b: any) => {
       const { output: _o, ...rest } = b;
@@ -55,7 +55,7 @@ describe('routing', () => {
       return rest;
     });
     const s = parseShow(JSON.stringify(old));
-    expect(s.buses.length).toBe(64);
+    expect(s.buses.length).toBe(48);
     expect(s.buses[0].name).toBe('Old bus1');
     expect(s.buses[0].output).toBe('none');
     expect(s.buses[40].output).toBe('main');

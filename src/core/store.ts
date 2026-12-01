@@ -128,7 +128,7 @@ export function parseShow(text: string): ConsoleState {
   const d = defaultState();
   // fill in fields added since the show was saved
   const show = obj.show;
-  // shows from before 64 buses: keep their buses (feeds, so they don't suddenly join Main LR), add the rest
+  // 48 buses (older shows had up to 64; slots beyond 48 are dropped): keep their buses (feeds, so they don't suddenly join Main LR), add the rest
   const saved: any[] = Array.isArray(show.buses) ? show.buses : [];
   const buses = d.buses.map((def) => {
     const b = saved.find((x) => x?.id === def.id);
@@ -141,7 +141,13 @@ export function parseShow(text: string): ConsoleState {
     const c = savedChannels.find((x) => x?.id === def.id);
     return c ? { ...def, ...c, routes: c.routes ?? [] } : def;
   });
-  return withCreatedBuses({ ...d, ...show, buses, channels, main: { ...d.main, ...show.main }, keyStates: {} });
+  // always 16 DCAs: older shows (8) get the rest
+  const savedDcas: any[] = Array.isArray(show.dcas) ? show.dcas : [];
+  const dcas = d.dcas.map((def) => {
+    const x = savedDcas.find((y) => y?.id === def.id);
+    return x ? { ...def, ...x } : def;
+  });
+  return withCreatedBuses({ ...d, ...show, buses, channels, dcas, main: { ...d.main, ...show.main }, keyStates: {} });
 }
 
 const AUTOSAVE_KEY = 'merge.autosave.v1';

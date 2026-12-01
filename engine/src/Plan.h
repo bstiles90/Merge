@@ -9,7 +9,7 @@ namespace merge
 {
 
 constexpr int kNumChannels = 64;
-constexpr int kNumBuses = 64; // every bus can be a group, an aux/FX send or a feed: routing decides
+constexpr int kNumBuses = 48; // 48 stereo buses; every bus can be a group, an aux/FX send or a feed: routing decides
 constexpr int kMaxInserts = 8;
 
 class HostedInsert;
