@@ -4,11 +4,11 @@ import type { Bus, BusRole, ConsoleState } from './types';
 
 export const BUS_ROLES: { id: BusRole; label: string; short: string; about: string }[] = [
   { id: 'group', label: 'Group', short: 'GRP', about: 'Channels assigned to it (e.g. Drums, Vocals); goes to Main LR' },
-  { id: 'aux', label: 'Aux / IEM', short: 'AUX', about: 'A separate mix from sends (in-ears, stage, stream feed); goes to outputs' },
+  { id: 'aux', label: 'Aux', short: 'AUX', about: 'A separate mix from sends (stage, stream feed, a feed to another console); goes to outputs' },
   { id: 'fx', label: 'FX return', short: 'FX', about: 'Reverb / delay on its rack, fed by sends; goes to Main LR' },
-  { id: 'matrix', label: 'Matrix / feed', short: 'MTX', about: 'A feed made from other buses; goes to outputs' },
 ];
-export const roleOf = (b: Bus) => BUS_ROLES.find((r) => r.id === b.role);
+/** a bus's role (shows from before Matrix was dropped: a matrix reads as an aux, which it was in all but name) */
+export const roleOf = (b: Bus) => BUS_ROLES.find((r) => r.id === ((b.role as string) === 'matrix' ? 'aux' : b.role));
 
 const DEFAULT_NAME = /^(Bus|Aux) \d+$/;
 
@@ -47,7 +47,6 @@ const ROLE_DEFAULTS: Record<BusRole, Partial<Bus>> = {
   group: { output: 'main', color: '#46a758' },
   aux: { output: 'none', color: '#0090ff' },
   fx: { output: 'main', color: '#6e56cf' },
-  matrix: { output: 'none', color: '#12a594' },
 };
 
 /** Create the next free bus (adds it to the first fader page called "Buses" that has room). */

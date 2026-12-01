@@ -178,19 +178,10 @@ function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
             </>
           )}
           {native.perf && (
-            <button
-              className={'menu-item' + (native.perf.multicore ? ' on' : '')}
-              title="Process channels on several CPU cores (beta). The audio device restarts for a moment when you change this."
-              onClick={() => sendNative({ type: 'engine.multicore', on: !native.perf!.multicore })}
-            >
-              {native.perf.multicore ? '✓ ' : ''}Multi-core processing (beta){native.perf.stalledOff ? ' — paused after a stall' : ''}
-            </button>
-          )}
-          {native.perf && (
             <div className="show-menu-info" title="Measured every second. Load: time the engine needs for each audio block, against the time it has (over 100% = a dropout). Disk: tracks whose audio wasn't read from disk in time.">
               <div className="menu-label">Performance (last second)</div>
               <div>
-                {native.perf.threads ? `${native.perf.threads} core${native.perf.threads === 1 ? '' : 's'} · ` : ''}Load {Math.round(native.perf.load * 100)}% · peak <b style={native.perf.peak > 1 ? { color: 'var(--mute, #e5484d)' } : undefined}>{Math.round(native.perf.peak * 100)}%</b>
+                {native.perf.threads ? `${native.perf.threads} core${native.perf.threads === 1 ? '' : 's'}${native.perf.stalledOff ? ' (one core after a plugin stall, until the device restarts)' : ''} · ` : ''}Load {Math.round(native.perf.load * 100)}% · peak <b style={native.perf.peak > 1 ? { color: 'var(--mute, #e5484d)' } : undefined}>{Math.round(native.perf.peak * 100)}%</b>
               </div>
               <div className={native.perf.late || native.perf.disk || native.perf.xruns ? '' : 'hint'}>
                 Dropouts: {native.perf.late} late · {native.perf.disk} disk · {native.perf.xruns} device

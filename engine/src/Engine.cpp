@@ -50,10 +50,7 @@ void VirtualDevice::run()
     }
 }
 
-/** How many threads process channel strips. Merge Intelligence Beta: several (the plugin racks of a
-    big show need more than one core); Merge: one, as before, until multi-core has been through a
-    rehearsal. MERGE_THREADS overrides either (1 = single thread). */
-/** Engine settings that belong to this computer (multi-core on / off). */
+/** Engine settings that belong to this computer (devices, master clock). */
 static juce::PropertiesFile& engineSettings()
 {
     static juce::PropertiesFile props ([] {
@@ -67,43 +64,49 @@ static juce::PropertiesFile& engineSettings()
     return props;
 }
 
-/** Threads for the channel strips: one unless multi-core is switched on in the engine menu (off by
-    default until it has been through a rehearsal). MERGE_THREADS overrides (1 = single thread). */
-/** Cores that run audio reliably: on Apple Silicon only the Performance cores (Efficiency cores
-    are slower and less predictable, as Ableton notes for Live); elsewhere the physical cores. */
+/** Cores that run audio reliably: on Apple Silicon every core that isn't an Efficiency core
+    (Efficiency cores are slower and less predictable, as Ableton notes for Live; newer chips can
+    have more than one fast tier, and all of them count); elsewhere the physical cores. */
 static int audioCores()
 {
 #if JUCE_MAC
-    int perf = 0;
-    size_t len = sizeof (perf);
-    if (sysctlbyname ("hw.perflevel0.physicalcpu", &perf, &len, nullptr, 0) == 0 && perf > 0)
-        return perf; // Apple Silicon: P-cores (Intel Macs have no perflevels)
+    int levels = 0;
+    size_t len = sizeof (levels);
+    if (sysctlbyname ("hw.nperflevels", &levels, &len, nullptr, 0) == 0 && levels > 0) // Apple Silicon (Intel Macs have none)
+    {
+        int total = 0;
+        for (int i = 0; i < levels; ++i)
+        {
+            char name[64] {};
+            size_t nameLen = sizeof (name) - 1;
+            const auto nameKey = "hw.perflevel" + juce::String (i) + ".name";
+            const bool named = sysctlbyname (nameKey.toRawUTF8(), name, &nameLen, nullptr, 0) == 0;
+            // the slowest tier is the Efficiency one: by name, or (no name) the last level of several
+            if (named ? juce::String (name).containsIgnoreCase ("efficiency") : (levels > 1 && i == levels - 1)) continue;
+            int n = 0;
+            size_t nLen = sizeof (n);
+            const auto key = "hw.perflevel" + juce::String (i) + ".physicalcpu";
+            if (sysctlbyname (key.toRawUTF8(), &n, &nLen, nullptr, 0) == 0 && n > 0) total += n;
+        }
+        if (total > 0) return total;
+    }
 #endif
     return juce::SystemStats::getNumPhysicalCpus();
 }
 
-static int channelThreads (bool multicore)
+/** Threads for the channel strips (always several: multi-core is the engine, not an option): the
+    audio thread plus one worker per fast core, up to 24. MERGE_THREADS overrides (1 = single
+    thread, for diagnosis). If a plugin stalls a worker the mixer drops to one thread by itself
+    until the device restarts (Mixer::parallelOff). */
+static int channelThreads()
 {
     const auto env = juce::SystemStats::getEnvironmentVariable ("MERGE_THREADS", {});
-    if (env.isNotEmpty()) return juce::jlimit (1, 16, env.getIntValue());
-    // the audio thread plus workers, one per Performance core (Apple Silicon: the system and the
-    // console run on the Efficiency cores); with no P/E split leave two cores for everything else
+    if (env.isNotEmpty()) return juce::jlimit (1, Mixer::kMaxThreads, env.getIntValue());
+    // Apple Silicon: the system and the console run on the Efficiency cores; with no fast / slow
+    // split leave two cores for everything else
     const int cores = audioCores();
     const bool split = cores < juce::SystemStats::getNumPhysicalCpus();
-    return multicore ? juce::jlimit (2, 12, split ? cores : cores - 2) : 1;
-}
-
-bool Engine::multicoreSetting() { return engineSettings().getBoolValue ("multicore", false); }
-
-void Engine::setMulticore (bool on)
-{
-    engineSettings().setValue ("multicore", on);
-    engineSettings().saveIfNeeded();
-    mix.setThreads (channelThreads (on));
-    std::cout << "[engine] multi-core " << (on ? "on" : "off") << " (" << channelThreads (on) << " thread(s))" << std::endl;
-    // the mixer takes its threads when it's prepared: restart the audio device (or the virtual one)
-    if (virtualDevice) { virtualDevice.reset(); startVirtual(); }
-    else if (devices.getCurrentAudioDevice() != nullptr) { devices.closeAudioDevice(); devices.restartLastAudioDevice(); }
+    return juce::jlimit (2, Mixer::kMaxThreads, split ? cores : cores - 2);
 }
 
 /** Logs when the audio callback or the message thread hangs (and when it comes back): which
@@ -187,7 +190,7 @@ private:
 
 Engine::Engine()
 {
-    mix.setThreads (channelThreads (multicoreSetting()));
+    mix.setThreads (channelThreads());
     plugins.send = [this] (const juce::var& m) { send (m); };
     midi.send = [this] (const juce::var& m) { send (m); };
     midi.net = &netMidi;
@@ -444,7 +447,7 @@ juce::String Engine::systemReport()
       << "Report time: " << juce::Time::getCurrentTime().toString (true, true) << "\n"
       << "OS: " << SS::getOperatingSystemName() << (SS::isOperatingSystem64Bit() ? " 64-bit" : "") << "\n"
       << "Computer: " << SS::getDeviceDescription() << " / " << SS::getCpuModel() << "\n"
-      << "CPU cores: " << SS::getNumPhysicalCpus() << " physical, " << SS::getNumCpus() << " logical; mixer threads " << channelThreads (multicoreSetting()) << "\n"
+      << "CPU cores: " << SS::getNumPhysicalCpus() << " physical, " << SS::getNumCpus() << " logical; mixer threads " << channelThreads() << " (fast cores " << audioCores() << ")" << "\n"
       << "Memory: " << SS::getMemorySizeInMegabytes() << " MB\n";
     if (auto* d = devices.getCurrentAudioDevice())
     {
@@ -616,7 +619,7 @@ void Engine::reportPerformance()
     const double stuckMs = busySince > 0 ? juce::Time::getMillisecondCounterHiRes() - busySince : 0;
     auto perf = obj ({ { "type", "perf" }, { "load", round3 (avg) }, { "peak", round3 (peak) }, { "late", overruns },
                        { "disk", disk }, { "xruns", xruns }, { "playing", playing }, { "threads", mix.getThreads() },
-                       { "multicore", multicoreSetting() }, { "stalledOff", mix.parallelSwitchedOff() } });
+                       { "stalledOff", mix.parallelSwitchedOff() } });
     // a device that is open but asked for no audio at all in the last second (nothing plays, the playhead stays put)
     auto* dev = devices.getCurrentAudioDevice();
     if (blocks == 0 && dev != nullptr && stuckMs <= 1000)
@@ -820,7 +823,6 @@ void Engine::handleMessage (int clientId, const juce::String& text)
     }
     else if (type == "device.set") { restoreUntilMs = 0; setDevice (msg); }
     else if (type == "loudness.reset") mix.loudness.reset();
-    else if (type == "engine.multicore") setMulticore ((bool) msg["on"]);
     else if (type == "osc.config")
     {
         engineSettings().setValue ("oscEnabled", (bool) msg["enabled"]);

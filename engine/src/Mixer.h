@@ -111,7 +111,8 @@ public:
         alone, as before). More threads run the channels' plugin racks on several cores at once; the
         sum into buses and Main LR stays on the audio thread, in the same order, so the output is
         identical either way. */
-    void setThreads (int numThreads) { wantedThreads = juce::jlimit (1, 16, numThreads); }
+    static constexpr int kMaxThreads = 24; // the audio thread + up to 23 workers
+    void setThreads (int numThreads) { wantedThreads = juce::jlimit (1, kMaxThreads, numThreads); }
     int getThreads() const noexcept;
     /** Diagnostics: channel strips processed by each thread ([0] = the audio thread) since the last
         call, and the slowest worker wake-up (ms) in that time. */

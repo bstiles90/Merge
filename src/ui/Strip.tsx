@@ -461,7 +461,7 @@ export function SendsSection({ ch, bus }: { ch?: Channel; bus?: Bus }) {
             let id = e.target.value;
             if (!id) return;
             if (id === 'new') {
-              // a new bus fed by this send: aux / IEM from a channel, FX return from a bus
+              // a new bus fed by this send: aux from a channel, FX return from a bus
               const st = useConsole.getState();
               const made = createBus(st, ch ? 'aux' : 'fx');
               if (!made.id) return;
@@ -480,7 +480,7 @@ export function SendsSection({ ch, bus }: { ch?: Channel; bus?: Bus }) {
           }}
         >
           <option value="" disabled>Send to…</option>
-          <option value="new">{ch ? '+ New bus (aux / IEM)…' : '+ New bus (FX return)…'}</option>
+          <option value="new">{ch ? '+ New bus (aux)…' : '+ New bus (FX return)…'}</option>
           {targets.map((b) => <option key={b.id} value={b.id}>{b.id.slice(3)} · {b.name}</option>)}
         </select>
       </div>

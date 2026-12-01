@@ -82,7 +82,6 @@ export interface NativePerf {
   playing: boolean;
   threads?: number;
   /** multi-core processing switched on (engine menu) */
-  multicore?: boolean;
   /** multi-core paused after a plugin stalled on a worker thread */
   stalledOff?: boolean;
   /** the audio engine has been inside one block this long (ms): stuck, most likely in a plugin */
@@ -496,7 +495,7 @@ function onMessage(m: any) {
       break;
     }
     case 'perf':
-      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads, multicore: m.multicore, stalledOff: m.stalledOff, stuckMs: m.stuckMs, stuckIn: m.stuckIn, noBlocks: m.noBlocks, top: m.top, path: m.path, pdc: m.pdc, pdcCap: m.pdcCap, latent: m.latent, at: performance.now() }, ...(m.soak ? { soak: m.soak } : {}) });
+      useNative.setState({ perf: { load: m.load, peak: m.peak, late: m.late, disk: m.disk, xruns: m.xruns, playing: m.playing, threads: m.threads, stalledOff: m.stalledOff, stuckMs: m.stuckMs, stuckIn: m.stuckIn, noBlocks: m.noBlocks, top: m.top, path: m.path, pdc: m.pdc, pdcCap: m.pdcCap, latent: m.latent, at: performance.now() }, ...(m.soak ? { soak: m.soak } : {}) });
       break;
     case 'mix.stalled': {
       // strips: channels 0..63, then buses as 64 + bus

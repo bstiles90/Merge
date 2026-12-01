@@ -168,7 +168,7 @@ public:
         ++wgGeneration;
     }
 
-    std::array<std::atomic<int>, 17> perThread {};
+    std::array<std::atomic<int>, Mixer::kMaxThreads + 1> perThread {};
     std::atomic<double> worstWakeMs { 0 };
 
     /** Audio thread: offer strips order[first .. first+count) of generation `gen` to the workers. */
@@ -200,7 +200,7 @@ public:
             const int strip = mixer.order[(size_t) at].load (std::memory_order_relaxed);
             if (strip < 0 || strip >= kNumStrips) continue;
             if (mixer.claimStrip (strip, gen) && mixer.runStrip (strip, gen, thread))
-                perThread[(size_t) juce::jmin (thread, 16)].fetch_add (1, std::memory_order_relaxed);
+                perThread[(size_t) juce::jmin (thread, Mixer::kMaxThreads)].fetch_add (1, std::memory_order_relaxed);
         }
     }
 

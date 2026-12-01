@@ -184,6 +184,27 @@ void testParallelStrips()
     }
     check (many.getThreads() == 4, "four threads process the channel strips", juce::String (many.getThreads()));
     check (same && level > 0.01f, "the same mix on 4 threads is bit-identical to 1 thread (main, buses, send taps)", juce::String (level, 3));
+
+    // a big machine: the most threads the engine will start (an 18-core Mac and up)
+    Mixer most;
+    most.setThreads (Mixer::kMaxThreads);
+    most.prepare (kSr, kBlock, 0, 4);
+    most.setPlan (parsePlan (json, kSr, nullptr, nullptr));
+    juce::AudioBuffer<float> c (4, kBlock);
+    Mixer ref;
+    ref.prepare (kSr, kBlock, 0, 4);
+    ref.setPlan (parsePlan (json, kSr, nullptr, nullptr));
+    bool same24 = true;
+    for (int blk = 0; blk < 200; ++blk)
+    {
+        ref.process (nullptr, 0, a.getArrayOfWritePointers(), 4, kBlock);
+        most.process (nullptr, 0, c.getArrayOfWritePointers(), 4, kBlock);
+        for (int o = 0; o < 4; ++o)
+            if (std::memcmp (a.getReadPointer (o), c.getReadPointer (o), sizeof (float) * (size_t) kBlock) != 0) same24 = false;
+    }
+    const auto per = most.takeStripsPerThread();
+    check (most.getThreads() == Mixer::kMaxThreads && (int) per.size() == Mixer::kMaxThreads && same24,
+           "the most threads the engine starts (" + juce::String (Mixer::kMaxThreads) + ") give the same mix, bit for bit", juce::String (most.getThreads()));
 }
 
 void testMixer()

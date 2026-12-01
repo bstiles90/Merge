@@ -142,8 +142,6 @@ private:
     bool noBlocksLogged = false;
     int topLogTick = 0, pdcOverLogged = 0;
     void reportPerformance();
-    static bool multicoreSetting();
-    void setMulticore (bool on);
     // hang watchdog: a thread that logs when the audio callback or the message thread stops coming back,
     // naming the plugin each is inside and the last console message (the log is the only witness)
     std::atomic<double> audioBusySinceMs { 0 }, mainBeatMs { 0 };

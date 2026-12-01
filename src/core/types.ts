@@ -122,11 +122,11 @@ export interface Bus {
   sends?: Record<BusId, Send>;
   /** only created buses appear in routing / sends / outputs (48 slots are available) */
   created?: boolean;
-  /** what the bus is for (label + defaults when it's created): group, aux / IEM, FX return, matrix / feed */
+  /** what the bus is for (label + defaults when it's created): group, aux, FX return */
   role?: BusRole;
 }
 
-export type BusRole = 'group' | 'aux' | 'fx' | 'matrix';
+export type BusRole = 'group' | 'aux' | 'fx';
 
 export interface Main {
   faderDb: number;
