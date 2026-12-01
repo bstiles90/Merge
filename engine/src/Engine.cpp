@@ -11,6 +11,12 @@
 
 namespace merge
 {
+#if JUCE_MAC
+bool macCreateClockAggregate (const juce::String& inName, const juce::String& outName, bool clockIsInput,
+                              juce::String& aggregateName, int& outputOffset, juce::String& error); // MacSupport.mm
+void macDestroyClockAggregate();
+#endif
+
 
 namespace
 {
@@ -373,12 +379,6 @@ void Engine::handleSoakMessage (int clientId, const juce::String& type, const ju
     }
     send (obj ({ { "type", "soak.status" }, { "status", soak.status() } }), clientId);
 }
-
-#if JUCE_MAC
-bool macCreateClockAggregate (const juce::String& inName, const juce::String& outName, bool clockIsInput,
-                              juce::String& aggregateName, int& outputOffset, juce::String& error); // MacSupport.mm
-void macDestroyClockAggregate();
-#endif
 
 juce::var Engine::applyOsc()
 {
