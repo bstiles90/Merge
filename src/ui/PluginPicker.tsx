@@ -14,9 +14,9 @@ const fmtLabel = (f: string) => (f === 'builtin' ? 'Built-in' : f.toUpperCase())
 /** Sidechain: which strip feeds this plugin's sidechain input (for plugins that have one). */
 /** Where the key is taken from its source strip. */
 const KEY_TAPS = [
-  { id: 'input', label: 'Before its plugins', about: 'The source before its plugins: this plugin doesn\'t wait for that strip\'s plugin chain, so they run side by side (lightest on the CPU; fine for ducking like Trackspacer)' },
-  { id: 'pre', label: 'Pre-fader', about: 'The source after its plugins, before its fader (waits for its plugin chain)' },
-  { id: 'post', label: 'Post-fader', about: 'The source after its plugins and fader, mute included (waits for its plugin chain)' },
+  { id: 'pre', label: 'Pre-fader', about: 'The source after its plugins, before its fader: what the plugins make of it (the usual choice)' },
+  { id: 'post', label: 'Post-fader', about: 'The source after its plugins and fader, mute included' },
+  { id: 'input', label: 'Before its plugins', about: 'The source before its plugins (raw): lighter on the CPU, since this plugin then doesn\'t wait for that strip\'s plugin chain' },
 ] as const;
 const keyTap = (sc: { post?: boolean; input?: boolean }) => (sc.input ? 'input' : sc.post ? 'post' : 'pre');
 
@@ -192,7 +192,7 @@ export function SidechainPopover({ anchor, slotId, onClose }: { anchor: DOMRect;
     <div ref={box} className="plugin-picker sc-pop" style={{ left: pos.left, top: pos.top }} role="dialog" aria-label="Sidechain">
       <div className="pp-title">{name ? `${name}: sidechain` : 'Sidechain'}</div>
       <SidechainRow slotId={slotId} />
-      <p className="hint sc-pop-hint">The strip this plugin listens to. Before its plugins is lightest on the CPU: this plugin doesn't have to wait for that strip's plugins. Pre / post fader: after its plugins.</p>
+      <p className="hint sc-pop-hint">The strip this plugin listens to, after that strip's plugins (pre or post its fader). Before its plugins: the raw signal, lighter on the CPU.</p>
     </div>,
     document.body,
   );
