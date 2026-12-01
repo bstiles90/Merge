@@ -1412,3 +1412,12 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .sec-rack .rack-power.off { height: 11px; line-height: 11px; color: #fff; background: var(--mute); }
 .sec-rack .rack-power.off:hover::after { content: ''; }
 .sec-rack.rack-off .rack-slot.used.lit { background: var(--surface-control); color: var(--text-tertiary); }
+/* bypassed vs switched off must read differently at a glance:
+   bypassed = solid grey slot, readable grey name (there, not processing)
+   switched off = empty slot, dashed red outline, name struck through (not loaded at all) */
+.sec-rack .rack-slot.used.byp:not(.offline) { background: #3a3a42; color: #b4b4be; }
+.sec-rack .rack-slot.used.byp:not(.offline):hover { background: #44444d; color: #d0d0d8; }
+.sec-rack .rack-slot.offline { background: transparent; color: rgba(255, 130, 130, 0.8); font-style: normal; font-weight: 500; opacity: 1; box-shadow: none; border: 1px dashed rgba(255, 95, 95, 0.55); }
+.sec-rack .rack-slot.offline .rs-name { text-decoration: line-through; text-decoration-color: rgba(255, 130, 130, 0.7); }
+/* a bypassed rack's plugins look bypassed too */
+.sec-rack.rack-off .rack-slot.used:not(.offline) { background: #3a3a42; color: #b4b4be; }
