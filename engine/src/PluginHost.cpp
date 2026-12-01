@@ -767,6 +767,7 @@ bool PluginHost::syncInserts (const std::vector<InsertSpec>& specs)
             std::cout << "[insert] not found " << s.pluginId << std::endl;
             // built-in browser plugins and plugins missing on this machine land here
             send (obj ({ { "type", "insert.error" }, { "slotId", s.slotId }, { "pluginId", s.pluginId },
+                         { "missing", ! s.pluginId.startsWith ("builtin.") }, // the console's "not on this computer" list
                          { "message", s.pluginId.startsWith ("builtin.") ? "Built-in effect not available in the native engine yet" : "Plugin not installed / not scanned on this machine" } }));
             slots[s.slotId] = std::move (slot);
             continue;

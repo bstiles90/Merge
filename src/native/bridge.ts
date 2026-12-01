@@ -8,8 +8,7 @@ import { buildMixPlan } from '../core/plan';
 import { setNativePlugins, type PluginFormat } from '../core/plugins';
 import { parseShow, serializeShow, stateOnly, useConsole } from '../core/store';
 import { withoutHistory } from '../core/history';
-import { clipFiles, describeMissing, missingPlugins, relinkClips } from '../core/portable';
-import { getPlugin } from '../core/plugins';
+import { clipFiles, describeMissing, relinkClips } from '../core/portable';
 import { oscCalls } from '../control/osc';
 import type { SoakReport } from '../core/soakReport';
 import { importLogic } from '../core/logicImport';
@@ -448,10 +447,6 @@ function onMessage(m: any) {
         uiLog(`plugin list: ${(m.list as any[]).length} plugins stored in ${Math.round(performance.now() - tp)} ms`);
         requestAnimationFrame(() => uiLog(`plugin list on screen ${Math.round(performance.now() - tp)} ms after it arrived`));
       }
-      if ((m.list as any[]).length) {
-        pluginsKnown = true;
-        reportMissingPlugins();
-      }
       break;
     }
     case 'plugins.scan':
@@ -482,6 +477,7 @@ function onMessage(m: any) {
       setInsert(m.slotId, { loading: true, error: undefined });
       break;
     case 'insert.ready': {
+      if (missingSlots.delete(m.slotId)) reportMissingPlugins();
       setInsert(m.slotId, { loading: false, name: m.name, latency: m.latency, hasEditor: m.hasEditor, params: m.params, error: undefined, vendor: m.vendor, version: m.version, format: m.format, intelOnly: !!m.intelOnly, sidechain: !!m.sidechain });
       if (m.intelOnly) noteIntelOnly(m.name);
       const slot = findSlot(stateOnly(useConsole.getState()), m.slotId);
@@ -527,6 +523,10 @@ function onMessage(m: any) {
       break;
     case 'insert.error':
       setInsert(m.slotId, { loading: false, error: m.message });
+      if (m.missing) {
+        missingSlots.add(m.slotId);
+        reportMissingPlugins();
+      }
       break;
     case 'insert.editor':
       setInsert(m.slotId, { editorOpen: m.open });
@@ -855,24 +855,34 @@ export function disconnectNative() {
 }
 
 // ---- a show opened on another computer: its audio files and plugins -------------
-let pluginsKnown = false;
-let missingReported = true;
 function afterShowOpened() {
-  missingReported = false;
+  missingSlots.clear();
   useNative.setState({ missingMedia: undefined, missingPlugins: undefined });
   const files = clipFiles(useConsole.getState());
   if (files.length) sendNative({ type: 'media.check', files, showPath: useNative.getState().showPath });
   reportMissingPlugins();
 }
+/** Slots the engine tried to load and reported as not installed. The banner comes from these
+ *  alone - never from comparing the show with a plugin list that may still be loading - and only
+ *  once loading has finished, so a plugin that's simply slow to load is never called missing. */
+const missingSlots = new Set<string>();
+let missingTimer: ReturnType<typeof setTimeout> | null = null;
 function reportMissingPlugins() {
-  if (!pluginsKnown) return;
-  // the engine sends its list more than once (empty before its saved scan is read): judge only a
-  // real list, and judge again when it changes, so a banner that was wrong clears itself
-  if (missingReported && !useNative.getState().missingPlugins) return;
-  missingReported = true;
-  const list = missingPlugins(useConsole.getState(), (id) => !!getPlugin(id));
-  useNative.setState({ missingPlugins: list.length ? describeMissing(list) : undefined });
-  if (list.length) uiLog(`plugins not on this computer: ${describeMissing(list)}`);
+  if (missingTimer) clearTimeout(missingTimer);
+  missingTimer = setTimeout(() => {
+    missingTimer = null;
+    if (useNative.getState().pluginLoad) return reportMissingPlugins(); // still loading: wait for the end
+    const s = useConsole.getState();
+    const list = [
+      ...s.channels.flatMap((c) => c.inserts.map((i) => ({ i, strip: c.name }))),
+      ...s.buses.flatMap((b) => b.inserts.map((i) => ({ i, strip: b.name }))),
+      ...s.main.inserts.map((i) => ({ i, strip: 'Main LR' })),
+    ]
+      .filter(({ i }) => missingSlots.has(i.id) && !i.offline)
+      .map(({ i, strip }) => ({ name: i.pluginName || i.pluginId, strip, slotId: i.id }));
+    useNative.setState({ missingPlugins: list.length ? describeMissing(list) : undefined });
+    if (list.length) uiLog(`plugins not on this computer: ${describeMissing(list)}`);
+  }, 1500);
 }
 /** Look for the show's missing audio in a folder the engineer picks. */
 export function relinkMedia() {
