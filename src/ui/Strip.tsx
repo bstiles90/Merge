@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { busMuteReason, channelMuteReason, formatDb, soloLabel } from '../core/mix';
 import { defaultParams, getPlugin, type PluginDescriptor } from '../core/plugins';
 import { newId } from '../core/defaults';
-import { PluginPicker, SidechainPopover } from './PluginPicker';
+import { PluginPicker } from './PluginPicker';
+import { abbreviatePlugin } from '../core/abbrev';
 import { linkInfo } from '../core/links';
 import { useConsole } from '../core/store';
 import { setSlotOffline } from '../core/pluginOff';
@@ -217,13 +218,10 @@ function RackSection({ inserts, onSelect, onAdd, onBypass, onReplace, rackBypass
   useNative((st) => (inserts ?? []).map((x) => { const n = st.inserts[x.id]; return `${n?.editorOpen ? 1 : 0}${n?.loading ? 'l' : ''}${n?.sidechain ? 's' : ''}${n?.error ?? ''}`; }).join('|'));
   const native = useNative.getState().inserts;
   const [picker, setPicker] = useState<{ at: DOMRect; slot?: InsertSlot } | null>(null);
-  const [scPop, setScPop] = useState<{ at: DOMRect; slotId: string } | null>(null);
-  const clicks = useSlotClicks();
   const openWindow = (ins: InsertSlot) => {
     if (nativeOn && !ins.pluginId.startsWith('builtin.')) sendNative({ type: 'insert.editor', slotId: ins.id, open: !native[ins.id]?.editorOpen });
     else onSelect?.(); // browser effect: its settings are in the drawer
   };
-  const el = (id: string) => () => (document.querySelector(`[data-slot="${id}"]`) as HTMLElement | null)?.getBoundingClientRect() ?? new DOMRect(innerWidth / 2, innerHeight / 3, 0, 0);
   const slots = Array.from({ length: 8 }, (_, i) => inserts?.[i]);
   const nextFree = inserts ? inserts.length : -1;
   if (hidden) {
@@ -250,74 +248,79 @@ function RackSection({ inserts, onSelect, onAdd, onBypass, onReplace, rackBypass
           className={'rack-power' + (rackBypass ? ' off' : '')}
           role="switch"
           aria-checked={!rackBypass}
-          title={rackBypass ? 'Whole rack bypassed: click to put every plugin back as it was' : 'Bypass the whole rack (each plugin keeps its own on/off for when it comes back)'}
+          title={rackBypass ? 'Whole rack bypassed: click to put every plugin back as it was' : 'Bypass the whole rack (each plugin keeps its own on/off)'}
           onClick={(e) => {
             e.stopPropagation();
             onRackBypass();
           }}
         >
-          <i className="rp-dot" />
-          {rackBypass ? 'RACK OFF' : 'RACK'}
+          {rackBypass ? 'RACK OFF' : ''}
         </button>
       )}
       {inserts &&
         slots.map((ins, i) => {
           const name = ins ? getPlugin(ins.pluginId)?.name ?? ins.pluginName ?? 'Plugin' : '';
           const n = ins ? native[ins.id] : undefined;
-          const isWin = !!ins && nativeOn && !ins.pluginId.startsWith('builtin.');
           const addable = !ins && i === nextFree && !!onAdd;
+          const lit = !!ins && !ins.bypass && !ins.offline && !rackBypass;
+          const state = !ins ? '' : ins.offline ? 'switched off (not loaded, settings kept)' : rackBypass ? 'rack bypassed' : ins.bypass ? 'bypassed' : 'on';
+          const sc = ins?.sidechain ? ` · sidechain from ${keyName(ins.sidechain.source)}${ins.sidechain.post ? ' (post)' : ''}` : n?.sidechain ? ' · sidechain: none' : '';
+          const openMenu = (el: HTMLElement) => ins && setPicker({ at: el.getBoundingClientRect(), slot: ins });
           return (
             <div
               key={i}
-              className={'rack-slot' + (ins ? ' used' : '') + (addable ? ' add' : '') + (ins?.bypass ? ' byp' : '') + (ins?.offline ? ' offline' : '') + (n?.editorOpen ? ' open' : '') + (n?.error ? ' err' : '')}
+              className={'rack-slot' + (ins ? ' used' : '') + (lit ? ' lit' : '') + (addable ? ' add' : '') + (ins?.bypass ? ' byp' : '') + (ins?.offline ? ' offline' : '') + (n?.editorOpen ? ' open' : '') + (n?.error ? ' err' : '')}
               title={
                 ins
-                  ? ins.offline ? `${name} is switched off (not loaded, settings kept) — click to turn it on` : `${name}${ins.bypass ? ' (bypassed)' : ''}${n?.error ? ` — ${n.error}` : ''} — click: change or remove · double-click: ${isWin ? 'window' : 'settings'}`
+                  ? `${name}: ${state}${sc}${n?.error ? ` — ${n.error}` : ''}\nclick: ${ins.offline ? 'menu' : 'open'} · ⌥-click: bypass · right-click or ▾: change, remove, sidechain`
                   : addable ? 'Click to add a plugin' : ''
               }
-              {...(ins
-                ? clicks(
-                    (() => { const at = el(ins.id); return () => setPicker({ at: at(), slot: ins }); })(),
-                    () => !ins.offline && openWindow(ins),
-                  )
-                : {
-                    onClick: (e: React.MouseEvent) => {
-                      e.stopPropagation();
-                      if (addable) setPicker({ at: (e.currentTarget as HTMLElement).getBoundingClientRect() });
-                    },
-                  })}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!ins) {
+                  if (addable) setPicker({ at: (e.currentTarget as HTMLElement).getBoundingClientRect() });
+                  return;
+                }
+                if (e.altKey && !ins.offline) return onBypass?.(ins.id);
+                if (ins.offline) return openMenu(e.currentTarget as HTMLElement);
+                openWindow(ins);
+              }}
+              onContextMenu={(e) => {
+                if (!ins) return;
+                e.preventDefault();
+                e.stopPropagation();
+                openMenu(e.currentTarget as HTMLElement);
+              }}
               data-slot={ins?.id}
             >
-              {ins && (
+              {ins && !ins.offline && (
                 <span
-                  className="rs-dot"
+                  className="rs-power"
                   role="switch"
                   aria-checked={!ins.bypass}
-                  title={ins.bypass ? `${name} is bypassed: click to turn it on` : `${name} is on: click to bypass`}
+                  title={ins.bypass ? 'Turn on' : 'Bypass'}
                   onClick={(e) => {
                     e.stopPropagation();
                     onBypass?.(ins.id);
                   }}
                 />
               )}
-              {ins ? <span className={'rs-name' + (rackName(name).length > 9 ? ' long' : '')}>{rackName(name)}</span> : addable ? '+' : ''}
-              {ins && !ins.offline && (n?.sidechain || ins.sidechain) && (
+              {ins ? <span className="rs-name">{abbreviatePlugin(name)}</span> : addable ? '+' : ''}
+              {ins && (
                 <span
-                  className={'rs-sc' + (ins.sidechain ? ' on' : '')}
-                  title={ins.sidechain ? `Sidechain from ${keyName(ins.sidechain.source)}${ins.sidechain.post ? ' (post fader)' : ''}: click to change` : 'Sidechain input: click to choose what it listens to'}
+                  className="rs-menu"
+                  title="Change, remove, sidechain, switch off"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setScPop({ at: (e.currentTarget as HTMLElement).getBoundingClientRect(), slotId: ins.id });
+                    openMenu((e.currentTarget as HTMLElement).parentElement as HTMLElement);
                   }}
                 >
-                  SC
+                  ▾
                 </span>
               )}
-              {ins?.recallSafe && <span className="rs-lock" title="Recall safe">🔒</span>}
             </div>
           );
         })}
-      {scPop && <SidechainPopover anchor={scPop.at} slotId={scPop.slotId} onClose={() => setScPop(null)} />}
       {picker && (
         <PluginPicker
           anchor={picker.at}

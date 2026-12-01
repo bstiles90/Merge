@@ -1386,3 +1386,29 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .ins-rack.rack-off .ins-slot.used { opacity: 0.45; }
 .ins-sc { flex: 0 0 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: 700; padding: 2px 6px; color: var(--text-secondary); background: transparent; border: 1px solid var(--border); }
 .ins-sc.on { color: #1a1a1a; background: var(--accent); border-color: var(--accent); }
+
+/* ---- Rack, Logic-style: lit = on, grey = bypassed, dark = switched off. One line per name
+   (abbreviated). Hover shows a power button on the left (bypass) and ▾ on the right (menu). */
+.sec-rack .rack-slot { position: relative; display: flex; align-items: center; justify-content: center; gap: 0; padding: 0 2px; font-size: 8.5px; font-weight: 600; letter-spacing: 0; text-decoration: none; opacity: 1; font-style: normal; box-shadow: none; background-image: none; }
+.sec-rack .rack-slot .rs-name { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: clip; display: block; font-size: 8.5px; line-height: 1; -webkit-line-clamp: unset; }
+.sec-rack .rack-slot.used { background: var(--surface-control); color: var(--text-tertiary); }
+.sec-rack .rack-slot.used.lit { background: #5d4ed8; color: #fff; }
+.sec-rack .rack-slot.used.lit:hover { background: #6b5df0; }
+.sec-rack .rack-slot.used:not(.lit):not(.offline):hover { color: var(--text-secondary); }
+.sec-rack .rack-slot.offline { background: transparent; color: var(--text-tertiary); font-style: italic; font-weight: 500; box-shadow: inset 0 0 0 1px var(--border-subtle); opacity: 0.75; }
+.sec-rack .rack-slot.open { box-shadow: inset 0 0 0 1px #fff; }
+.sec-rack .rack-slot.err { background: var(--mute-soft); color: #ffd0d0; }
+.sec-rack .rack-slot .rs-power, .sec-rack .rack-slot .rs-menu { position: absolute; top: 0; bottom: 0; width: 11px; display: none; align-items: center; justify-content: center; cursor: pointer; font-size: 8px; color: inherit; }
+.sec-rack .rack-slot .rs-power { left: 0; border-radius: 2px 0 0 2px; background: rgba(0, 0, 0, 0.35); }
+.sec-rack .rack-slot .rs-power::after { content: ''; width: 5px; height: 5px; border-radius: 50%; border: 1.2px solid currentColor; }
+.sec-rack .rack-slot.lit .rs-power::after { background: #fff; border-color: #fff; }
+.sec-rack .rack-slot .rs-menu { right: 0; border-radius: 0 2px 2px 0; background: rgba(0, 0, 0, 0.35); }
+.sec-rack .rack-slot.used:hover .rs-power, .sec-rack .rack-slot.used:hover .rs-menu { display: flex; }
+.sec-rack .rack-slot .rs-power:hover, .sec-rack .rack-slot .rs-menu:hover { background: rgba(0, 0, 0, 0.6); }
+/* whole-rack switch: a thin bar, red with RACK OFF when bypassed */
+.sec-rack .rack-power { height: 5px; min-height: 5px; padding: 0; margin: 0 0 2px; font-size: 7px; line-height: 5px; border-radius: 3px; background: var(--surface-well); color: transparent; }
+.sec-rack .rack-power:hover { height: 10px; line-height: 10px; color: var(--text-tertiary); background: var(--surface-control); }
+.sec-rack .rack-power:hover::after { content: 'BYPASS RACK'; }
+.sec-rack .rack-power.off { height: 11px; line-height: 11px; color: #fff; background: var(--mute); }
+.sec-rack .rack-power.off:hover::after { content: ''; }
+.sec-rack.rack-off .rack-slot.used.lit { background: var(--surface-control); color: var(--text-tertiary); }
