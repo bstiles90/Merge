@@ -69,3 +69,38 @@ describe('scene fades', () => {
     expect(ch(state, 'ch1').faderDb).toBe(-6);
   });
 });
+
+describe('per-scene recall scope (LV1-style)', () => {
+  const ins = (id: string) => ({ id, pluginId: 'vst3:' + id, bypass: false, params: {} });
+  async function setup() {
+    const { defaultState } = await import('./defaults');
+    const { takeSnapshot, applyScene } = await import('./scenes');
+    const base = defaultState();
+    const stored = {
+      ...base,
+      channels: base.channels.map((c, i) => (i < 2 ? { ...c, faderDb: -5, mute: true, inserts: [ins('a' + i), ins('b' + i)] } : c)),
+    };
+    const now = {
+      ...base,
+      channels: base.channels.map((c, i) => (i < 2 ? { ...c, faderDb: -20, mute: false, inserts: [ins('x' + i), ins('y' + i)] } : c)),
+    };
+    return { now, snapshot: takeSnapshot(stored), applyScene };
+  }
+
+  it('recalls everything by default', async () => {
+    const { now, snapshot, applyScene } = await setup();
+    const r = applyScene(now, { id: 's', name: 'S', snapshot });
+    expect(r.channels[0].faderDb).toBe(-5);
+    expect(r.channels[0].mute).toBe(true);
+    expect(r.channels[0].inserts.map((i) => i.id)).toEqual(['a0', 'b0']);
+  });
+
+  it('leaves out parameter groups, strips and plugin slots', async () => {
+    const { now, snapshot, applyScene } = await setup();
+    const r = applyScene(now, { id: 's', name: 'S', snapshot, scope: { off: ['fader'], skip: ['ch2'], pluginsOff: [1] } });
+    expect(r.channels[0].faderDb).toBe(-20); // fader not in scope
+    expect(r.channels[0].mute).toBe(true); // mute is
+    expect(r.channels[0].inserts.map((i) => i.id)).toEqual(['a0', 'y0']); // slot 2 kept as it is now
+    expect(r.channels[1]).toBe(now.channels[1]); // ch2 not in scope at all
+  });
+});

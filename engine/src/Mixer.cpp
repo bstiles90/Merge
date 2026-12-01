@@ -607,7 +607,7 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                 }
                 else sm.cur = 0.0f;
             }
-            float peakL = 0, peakR = 0;
+            float peakL = 0, peakR = 0, postPkL = 0, postPkR = 0;
             constexpr float sqrt2 = juce::MathConstants<float>::sqrt2;
             const float* xl = xs[0];
             const float* xr = stereo ? xs[1] : xs[0];
@@ -617,6 +617,8 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                 peakL = juce::jmax (peakL, std::abs (sl));
                 peakR = juce::jmax (peakR, std::abs (sr));
                 const float post = st.post.next (k);
+                postPkL = juce::jmax (postPkL, std::abs (sl * post));
+                postPkR = juce::jmax (postPkR, std::abs (sr * post));
                 const float pl = st.panL.next (k), pr = st.panR.next (k);
                 const float m = post * st.main.next (k);
                 mainL[i] += sl * m * pl;
@@ -642,7 +644,15 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                     busBuf.getWritePointer (b * 2 + 1)[i] += src[a][1][i] * g * gr;
                 }
             }
-            meters[(size_t) c].raise (peakL, peakR);
+            // the meter point chosen in Setup: before / after gain, after plugins (here), after fader
+            const auto& early = chanEarlyPeaks[(size_t) c];
+            switch (plan->meterPoint)
+            {
+                case 0:  meters[(size_t) c].raise (early[0], early[1]); break;
+                case 1:  meters[(size_t) c].raise (early[2], early[3]); break;
+                case 3:  meters[(size_t) c].raise (postPkL, postPkR); break;
+                default: meters[(size_t) c].raise (peakL, peakR); break;
+            }
         }
 
         // the channels' cue (PFL / AFL) lined up with the buses' cue: a soloed channel and the bus
@@ -1079,6 +1089,7 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
         else { juce::FloatVectorOperations::clear (pb[0], n); juce::FloatVectorOperations::clear (pb[1], n); }
     }
     const bool rec1 = rec != nullptr && c < (int) rec->channel.size() && rec->channel[(size_t) c] != nullptr;
+    float inPkL = 0, inPkR = 0, gainPkL = 0, gainPkR = 0; // meter points ahead of the rack
     // Channels have no built-in processing: input gain/polarity and delay, then the plugin rack.
     for (int i = 0; i < n; ++i)
     {
@@ -1090,6 +1101,10 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
         if (rec1) { raw[0][i] = src; raw[1][i] = srcR; }
         float smp = src * cp.gain;
         float smpR = srcR * cp.gain;
+        inPkL = juce::jmax (inPkL, std::abs (src));
+        inPkR = juce::jmax (inPkR, std::abs (srcR));
+        gainPkL = juce::jmax (gainPkL, std::abs (smp));
+        gainPkR = juce::jmax (gainPkR, std::abs (smpR));
         if (tapIn[0]) tapIn[0][i] = smp; // INPUT tap: gain only
         if (tapIn[1]) tapIn[1][i] = smpR;
         smp = st.delay[0].run (smp, delaySamples);
@@ -1098,6 +1113,7 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
         if (stereo) xs[1][i] = smpR;
     }
     if (rec1) recordChannel (c);
+    chanEarlyPeaks[(size_t) c] = { inPkL, stereo ? inPkR : inPkL, gainPkL, stereo ? gainPkR : gainPkL };
     // the rack, capturing mid-rack PRE taps (after k plugins) on the way
     int latSoFar = 0;
     int tapLat[kMaxInserts] {};

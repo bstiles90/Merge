@@ -74,6 +74,9 @@ public:
 
     // meters: ch1..ch32 = 0..31, buses 32..95, main 96, monitor 97
     static constexpr int kMeterMain = kNumChannels + kNumBuses, kMeterMonitor = kMeterMain + 1, kNumMeters = kMeterMonitor + 1;
+    /** each channel's peaks this block before and after its gain (the meter points ahead of the
+        rack), written by whichever thread runs the strip, read by the summing pass after it */
+    std::array<std::array<float, 4>, kNumChannels> chanEarlyPeaks {};
     std::array<PeakMeter, kNumMeters> meters;
     LoudnessMeter loudness;
     // true-peak meter on the final program output (metering only: no processing, no latency).

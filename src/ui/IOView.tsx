@@ -1,7 +1,7 @@
 // I/O: everything about where signals come from and go, on one page.
 //   Routing  : one grid, three views - INPUT, INTERNAL, OUTPUT (RoutingGrid)
 //   Buses    : create / name / colour / type / output / delete (only created buses appear anywhere)
-//   Devices  : audio interface, plugins, talkback, MIDI
+//   Devices  : the audio interface (first: nothing works without it)
 
 import { useState } from 'react';
 import { BUS_ROLES, createBus, deleteBus, routableBuses, createdBuses } from '../core/buses';
@@ -9,19 +9,16 @@ import { PALETTE } from '../core/defaults';
 import { createsLoop } from '../core/plan';
 import { useConsole } from '../core/store';
 import type { Bus, BusRole } from '../core/types';
-import { MidiPanel, TalkbackPanel, DevicesPanel } from './PatchView';
-import { SurfacesPanel } from './SurfacesPanel';
-import { OscPanel } from './OscPanel';
+import { DevicesPanel } from './PatchView';
 import { NativePanel } from './NativePanel';
 import { useNative } from '../native/bridge';
 import { RoutingGrid } from './RoutingGrid';
 
-type Section = 'routing' | 'buses' | 'devices' | 'surfaces';
+type Section = 'devices' | 'routing' | 'buses';
 const SECTIONS: [Section, string][] = [
+  ['devices', 'Devices'],
   ['routing', 'Routing'],
   ['buses', 'Buses'],
-  ['devices', 'Devices'],
-  ['surfaces', 'Control surfaces'],
 ];
 
 /** A colour dot that opens the palette. */
@@ -137,9 +134,9 @@ export function IOView() {
   const [section, setSection] = useState<Section>(() => {
     try {
       const v = localStorage.getItem('merge.io.section') as Section;
-      return SECTIONS.some(([id]) => id === v) ? v : 'routing';
+      return SECTIONS.some(([id]) => id === v) ? v : 'devices';
     } catch {
-      return 'routing';
+      return 'devices';
     }
   });
   const nativeOn = useNative((st) => st.status === 'connected');
@@ -163,25 +160,9 @@ export function IOView() {
       {section === 'routing' && <RoutingGrid />}
       {section === 'buses' && <BusesSection />}
       {section === 'devices' && (
-        <div className="grid2">
-          <div className="col">
-            <NativePanel />
-            {!nativeOn && <DevicesPanel />}
-          </div>
-          <div className="col">
-            <TalkbackPanel />
-          </div>
-        </div>
-      )}
-      {section === 'surfaces' && (
-        <div className="grid2">
-          <div className="col">
-            <SurfacesPanel />
-          </div>
-          <div className="col">
-            <MidiPanel />
-            <OscPanel />
-          </div>
+        <div className="setup-fill io-devices">
+          <NativePanel />
+          {!nativeOn && <DevicesPanel />}
         </div>
       )}
     </div>

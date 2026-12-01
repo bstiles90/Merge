@@ -111,27 +111,32 @@ function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
   return (
     <div className="engine-wrap" ref={ref}>
       {EMBEDDED ? (
-        <button className={'engine-on native' + (on ? '' : ' offline') + (open ? ' open' : '')} onClick={() => setOpen(!open)} title="Audio engine: sample rate, buffer, device" aria-haspopup="menu" aria-expanded={open}>
-          <i className="eng-dot" />
-          {on ? (d ? fmtRate(d.sampleRate) : 'ON') : 'Starting…'}
-        </button>
-      ) : (
-        <button className="engine-on native" onClick={toggleNative} title={`Native engine at ${native.url} — click to disconnect`}>
-          ● NATIVE {d ? `${d.sampleRate / 1000}k` : ''}
-        </button>
-      )}
-      {chip && (
+        // one chip: engine state + sample rate | DSP load (both open the same menu)
         <button
-          type="button"
-          className={'perf-chip' + (open ? ' open' : '')}
-          data-level={chip.level}
-          title={chip.title ?? 'Audio performance'}
+          className={'engine-chip' + (on ? '' : ' offline') + (open ? ' open' : '')}
+          data-level={chip?.level}
+          onClick={() => setOpen(!open)}
+          title={chip?.title ?? 'Audio engine: sample rate, buffer, device, performance'}
           aria-haspopup="menu"
           aria-expanded={open}
-          onClick={() => setOpen(!open)}
         >
-          {chip.text}
+          <span className="ec-rate">
+            <i className="eng-dot" />
+            {on ? (d ? fmtRate(d.sampleRate) : 'ON') : 'Starting…'}
+          </span>
+          {chip && <span className="ec-dsp">{chip.text}</span>}
         </button>
+      ) : (
+        <>
+          <button className="engine-on native" onClick={toggleNative} title={`Native engine at ${native.url} — click to disconnect`}>
+            ● NATIVE {d ? `${d.sampleRate / 1000}k` : ''}
+          </button>
+          {chip && (
+            <button type="button" className={'perf-chip' + (open ? ' open' : '')} data-level={chip.level} title={chip.title ?? 'Audio performance'} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+              {chip.text}
+            </button>
+          )}
+        </>
       )}
       {open && (
         <div className="show-menu engine-menu" role="menu">

@@ -28,17 +28,15 @@ export async function toggleNative() {
 export function NativePanel() {
   const n = useNative();
   usePluginsVersion();
-  const [path, setPath] = useState('');
   const connected = n.status === 'connected';
   const d = n.device;
   const type = d?.types.find((t) => t.name === d.deviceType) ?? d?.types[0];
-  const nativePlugins = listPlugins().filter((p) => p.native);
   const setDevice = (patch: object) => sendNative({ type: 'device.set', deviceType: d?.deviceType ?? type?.name, ...patch });
 
   return (
     <div className="panel native">
       <div className="panel-title row between">
-        <span>Native engine (VST3 / AU host)</span>
+        <span>Audio device</span>
         <span className={'status-dot ' + n.status}>{n.status === 'connected' ? `v${n.version ?? '?'} connected` : n.status}</span>
       </div>
       {EMBEDDED ? null : (
@@ -56,7 +54,6 @@ export function NativePanel() {
 
       {connected && d && (
         <>
-          <div className="section-title">Audio device</div>
           {d.virtual && <p className="hint">No audio interface open.</p>}
           <div className="form-grid">
             <label>Driver</label>
@@ -101,7 +98,25 @@ export function NativePanel() {
             {n.pdc > 0 && ` · plugin delay compensation ${n.pdc} samples (${((n.pdc / d.sampleRate) * 1000).toFixed(1)} ms)`}
           </p>
 
-          <div className="section-title">Plugins</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Plugin scanning and the list of what's installed (Setup page). */
+export function PluginsPanel() {
+  const n = useNative();
+  usePluginsVersion();
+  const [path, setPath] = useState('');
+  const connected = n.status === 'connected';
+  const nativePlugins = listPlugins().filter((p) => p.native);
+  return (
+    <div className="panel plugins-panel">
+      <div className="panel-title">Plugins</div>
+      {!connected && <p className="hint">Needs the Merge engine.</p>}
+      {connected && (
+        <>
           <div className="row wrap">
             <button disabled={n.scanning} onClick={() => sendNative({ type: 'plugins.scan', rescan: false })}>Scan for new plugins</button>
             <button disabled={n.scanning} onClick={() => sendNative({ type: 'plugins.scan', rescan: true })}>Full rescan</button>

@@ -124,11 +124,32 @@ function ClipView({ clip, pps, h, view, selected, onSelect }: { clip: Clip; pps:
   );
 }
 
+/** Zoom and scroll position outlive the view: switching to Live and back to Record finds the
+ *  timeline where it was (kept for the session, and in this browser's storage when it can). */
+const kept = (() => {
+  const d = { pps: 20, trackH: 44, scrollLeft: 0, scrollTop: 0 };
+  try {
+    return { ...d, ...JSON.parse(localStorage.getItem('merge.timeline.view') ?? '{}') };
+  } catch {
+    return d;
+  }
+})();
+function keep(patch: Partial<typeof kept>) {
+  Object.assign(kept, patch);
+  try {
+    localStorage.setItem('merge.timeline.view', JSON.stringify(kept));
+  } catch {
+    /* storage unavailable: kept for this session */
+  }
+}
+
 export function TimelineView() {
   const s = useConsole();
   const native = useNative((n) => n.status === 'connected');
-  const [pps, setPps] = useState(20); // horizontal zoom: pixels per second
-  const [trackH, setTrackH] = useState(44); // vertical zoom
+  const [pps, setPpsState] = useState<number>(kept.pps); // horizontal zoom: pixels per second
+  const [trackH, setTrackHState] = useState<number>(kept.trackH); // vertical zoom
+  const setPps = (v: number | ((p: number) => number)) => setPpsState((p) => { const n = typeof v === 'function' ? v(p) : v; keep({ pps: n }); return n; });
+  const setTrackH = (v: number | ((p: number) => number)) => setTrackHState((p) => { const n = typeof v === 'function' ? v(p) : v; keep({ trackH: n }); return n; });
   const [sel, setSel] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [view, setView] = useState<View>({ left: 0, width: 1000 });
@@ -167,6 +188,16 @@ export function TimelineView() {
     const el = scrollRef.current;
     if (el) setView({ left: el.scrollLeft, width: Math.max(0, el.clientWidth - HEAD) });
   };
+  // back where it was: scroll position from the last visit (after the tracks are laid out)
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollLeft = kept.scrollLeft;
+    el.scrollTop = kept.scrollTop;
+    const onScroll = () => keep({ scrollLeft: el.scrollLeft, scrollTop: el.scrollTop });
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, []);
   useEffect(() => {
     measure();
     const ro = new ResizeObserver(measure);

@@ -146,6 +146,7 @@ export function buildMixPlan(s: ConsoleState) {
       gain: r(computeMonitorGain(s) * (s.talkback.active ? dbToGain(-20) : 1)),
     },
     outputs: s.io.outputPatch,
+    meterPoint: s.meterPoint ?? 1,
     talkback: {
       gain: s.talkback.active ? r(dbToGain(s.talkback.levelDb)) : 0,
       input: s.talkback.deviceId ? s.talkback.deviceChannel : -1,

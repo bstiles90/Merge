@@ -1,4 +1,4 @@
-import type { Bus, Channel, ConsoleState, InsertSlot, MixSnapshot, SafePart, SafeSet, Scene } from './types';
+import type { Bus, Channel, ConsoleState, Dca, InsertSlot, MixSnapshot, SafePart, SafeSet, Scene } from './types';
 
 export function takeSnapshot(s: ConsoleState): MixSnapshot {
   return structuredClone({
@@ -37,9 +37,25 @@ function mergeInserts(cur: InsertSlot[], saved: InsertSlot[]): InsertSlot[] {
   return out.slice(0, 8);
 }
 
-function recallChannel(cur: Channel, saved: Channel): Channel {
-  if (cur.recallSafe) return cur;
-  const safe = (p: SafePart) => isSafe(cur, p);
+/** Is this parameter group / strip / plugin slot in the scene's recall scope? */
+export const partInScope = (scene: Scene, part: SafePart) => !scene.scope?.off?.includes(part);
+export const stripInScope = (scene: Scene, key: string) => !scene.scope?.skip?.includes(key);
+export const slotInScope = (scene: Scene, slot: number) => !scene.scope?.pluginsOff?.includes(slot);
+
+/** A recalled rack with the scene's out-of-scope slots kept as they are now (by position). */
+function scopeSlots(scene: Scene, cur: InsertSlot[], recalled: InsertSlot[]): InsertSlot[] {
+  if (!scene.scope?.pluginsOff?.length) return recalled;
+  const out: InsertSlot[] = [];
+  for (let i = 0; i < Math.max(cur.length, recalled.length); i++) {
+    const x = slotInScope(scene, i) ? recalled[i] : cur[i];
+    if (x) out.push(x);
+  }
+  return out.slice(0, 8);
+}
+
+function recallChannel(cur: Channel, saved: Channel, scene: Scene): Channel {
+  if (cur.recallSafe || !stripInScope(scene, cur.id)) return cur;
+  const safe = (p: SafePart) => isSafe(cur, p) || !partInScope(scene, p);
   return {
     ...cur,
     ...(safe('input') ? {} : { gainDb: saved.gainDb, phaseInvert: saved.phaseInvert, delayMs: saved.delayMs }),
@@ -49,15 +65,15 @@ function recallChannel(cur: Channel, saved: Channel): Channel {
     ...(safe('sends') ? {} : { sends: saved.sends }),
     ...(safe('routing') ? {} : { mainAssign: saved.mainAssign, routes: saved.routes }),
     ...(safe('groups') ? {} : { dcas: saved.dcas, muteGroups: saved.muteGroups }),
-    ...(safe('inserts') ? {} : { inserts: mergeInserts(cur.inserts, saved.inserts) }),
+    ...(safe('inserts') ? {} : { inserts: scopeSlots(scene, cur.inserts, mergeInserts(cur.inserts, saved.inserts)) }),
     ...(safe('name') ? {} : { name: saved.name, color: saved.color }),
     // never recalled: input source, mono/stereo, solo, record arm, playback mode, the safes themselves
   };
 }
 
-function recallBus(cur: Bus, saved: Bus): Bus {
-  if (cur.recallSafe) return cur;
-  const safe = (p: SafePart) => isSafe(cur, p);
+function recallBus(cur: Bus, saved: Bus, scene: Scene): Bus {
+  if (cur.recallSafe || !stripInScope(scene, cur.id)) return cur;
+  const safe = (p: SafePart) => isSafe(cur, p) || !partInScope(scene, p);
   return {
     ...cur,
     ...(safe('input') ? {} : { delayMs: saved.delayMs }),
@@ -66,7 +82,7 @@ function recallBus(cur: Bus, saved: Bus): Bus {
     ...(safe('sends') ? {} : { sends: saved.sends }),
     ...(safe('routing') ? {} : { output: saved.output }),
     ...(safe('groups') ? {} : { muteGroups: saved.muteGroups }),
-    ...(safe('inserts') ? {} : { inserts: mergeInserts(cur.inserts, saved.inserts) }),
+    ...(safe('inserts') ? {} : { inserts: scopeSlots(scene, cur.inserts, mergeInserts(cur.inserts, saved.inserts)) }),
     ...(safe('name') ? {} : { name: saved.name, color: saved.color }),
     // never recalled: whether the bus exists, its type, solo, the safes
   };
@@ -85,18 +101,35 @@ export function applyScene(s: ConsoleState, scene: Scene): ConsoleState {
   if (scope.channels) {
     next.channels = s.channels.map((cur) => {
       const saved = snap.channels.find((c) => c.id === cur.id);
-      return saved ? recallChannel(cur, saved) : cur;
+      return saved ? recallChannel(cur, saved, scene) : cur;
     });
   }
   if (scope.buses) {
     next.buses = s.buses.map((cur) => {
       const saved = snap.buses.find((b) => b.id === cur.id);
-      return saved ? recallBus(cur, saved) : cur;
+      return saved ? recallBus(cur, saved, scene) : cur;
     });
   }
   // scenes stored before newer main fields existed keep the current values
-  if (scope.main) next.main = { ...s.main, ...snap.main, inserts: mergeInserts(s.main.inserts, snap.main.inserts ?? s.main.inserts) };
-  if (scope.dcas) next.dcas = snap.dcas;
-  if (scope.muteGroups) next.muteGroups = snap.muteGroups;
+  if (scope.main && stripInScope(scene, 'main')) {
+    const on = (p: SafePart) => partInScope(scene, p);
+    const m = snap.main;
+    next.main = {
+      ...s.main,
+      ...(on('fader') ? { faderDb: m.faderDb } : {}),
+      ...(on('mute') ? { mute: m.mute } : {}),
+      ...(on('input') ? { delayMs: m.delayMs } : {}),
+      ...(on('inserts') ? { inserts: scopeSlots(scene, s.main.inserts, mergeInserts(s.main.inserts, m.inserts ?? s.main.inserts)), rackBypass: m.rackBypass } : {}),
+    };
+  }
+  if (scope.dcas) {
+    const on = (p: SafePart) => partInScope(scene, p);
+    next.dcas = s.dcas.map((cur): Dca => {
+      const saved = snap.dcas.find((d) => d.id === cur.id);
+      if (!saved || !stripInScope(scene, cur.id)) return cur;
+      return { ...cur, ...(on('fader') ? { faderDb: saved.faderDb } : {}), ...(on('mute') ? { mute: saved.mute } : {}), ...(on('name') ? { name: saved.name, color: saved.color } : {}) };
+    });
+  }
+  if (scope.muteGroups && stripInScope(scene, 'mutes') && partInScope(scene, 'mute')) next.muteGroups = snap.muteGroups;
   return next;
 }

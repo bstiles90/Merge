@@ -6,7 +6,10 @@ import type { Layer } from '../core/types';
 import { StripRefSelect } from './Pages';
 import { deletePage } from '../core/layers';
 import { KeyEditor } from './UserKeys';
-import { Pager, rangeLabels, usePages } from './Pager';
+import { PluginsPanel } from './NativePanel';
+import { MidiPanel, TalkbackPanel } from './PatchView';
+import { SurfacesPanel } from './SurfacesPanel';
+import { OscPanel } from './OscPanel';
 
 
 function LayerEditor() {
@@ -73,61 +76,6 @@ function LayerEditor() {
   );
 }
 
-function GroupMatrix() {
-  const s = useConsole();
-  const toggle = (chId: string, field: 'muteGroups' | 'dcas', gid: string) =>
-    s.updateChannel(chId, (c) => ({ [field]: c[field].includes(gid) ? c[field].filter((x) => x !== gid) : [...c[field], gid] }));
-  const rows = usePages(s.channels, 16, 'setup.groups');
-  return (
-    <div className="panel">
-      <div className="panel-title row between">
-        <span>Mute groups &amp; DCAs</span>
-        <Pager labels={rangeLabels(s.channels.length).map((l) => `Ch ${l}`)} page={rows.page} onPage={rows.setPage} />
-      </div>
-      <div className="matrix-wrap">
-        <table className="matrix">
-          <thead>
-            <tr>
-              <th />
-              {s.muteGroups.map((g) => (
-                <th key={g.id}>
-                  <input className="mini-input" value={g.name} onChange={(e) => s.updateMuteGroup(g.id, { name: e.target.value })} />
-                </th>
-              ))}
-              <th className="sep" />
-              {s.dcas.map((d) => (
-                <th key={d.id}>
-                  <input className="mini-input" value={d.name} onChange={(e) => s.updateDca(d.id, { name: e.target.value })} />
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.slice.map((c) => (
-              <tr key={c.id}>
-                <td className="row-label">
-                  <span className="dot" style={{ background: c.color }} /> {c.id.replace('ch', '')} {c.name}
-                </td>
-                {s.muteGroups.map((g) => (
-                  <td key={g.id}>
-                    <button className={'cell mg' + (c.muteGroups.includes(g.id) ? ' on' : '')} onClick={() => toggle(c.id, 'muteGroups', g.id)} />
-                  </td>
-                ))}
-                <td className="sep" />
-                {s.dcas.map((d) => (
-                  <td key={d.id}>
-                    <button className={'cell' + (c.dcas.includes(d.id) ? ' on' : '')} onClick={() => toggle(c.id, 'dcas', d.id)} />
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
 function KeyList() {
   const s = useConsole();
   const [edit, setEdit] = useState<string | null>(null);
@@ -165,6 +113,22 @@ function MeteringPanel() {
   return (
     <div className="panel">
       <div className="panel-title">Metering</div>
+      <div className="meter-point">
+        <span className="meter-point-label">Channel meters show the signal</span>
+        <div className="meter-point-options" role="radiogroup" aria-label="Meter point">
+          {([
+            [0, 'Before gain', 'The raw input: is the preamp level right?'],
+            [1, 'After gain', 'After the input gain, before any plugin (default: what comes in, not what plugins make of it)'],
+            [2, 'After plugins', 'After the whole plugin rack, before the fader'],
+            [3, 'After fader', 'What the channel sends to the mix'],
+          ] as const).map(([v, label, about]) => (
+            <button key={v} role="radio" aria-checked={(s.meterPoint ?? 1) === v} className={'meter-point-btn' + ((s.meterPoint ?? 1) === v ? ' on' : '')} title={about} onClick={() => s.update(() => ({ meterPoint: v }))}>
+              <b>{label}</b>
+              <span className="hint">{about}</span>
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="row wrap">
         <span>Meters turn yellow at</span>
         <select value={y} onChange={(e) => s.update(() => ({ meterYellowDb: Number(e.target.value) }))}>
@@ -178,17 +142,59 @@ function MeteringPanel() {
   );
 }
 
+type SetupSection = 'keys' | 'metering' | 'plugins' | 'talkback' | 'surfaces';
+const SETUP_SECTIONS: [SetupSection, string][] = [
+  ['keys', 'Keys & pages'],
+  ['metering', 'Metering'],
+  ['plugins', 'Plugins'],
+  ['talkback', 'Talkback'],
+  ['surfaces', 'Control surfaces'],
+];
+
 export function SetupView() {
+  const [section, setSection] = useState<SetupSection>(() => {
+    try {
+      const v = localStorage.getItem('merge.setup.section') as SetupSection;
+      return SETUP_SECTIONS.some(([id]) => id === v) ? v : 'keys';
+    } catch {
+      return 'keys';
+    }
+  });
+  const choose = (x: SetupSection) => {
+    setSection(x);
+    try {
+      localStorage.setItem('merge.setup.section', x);
+    } catch {
+      /* storage unavailable */
+    }
+  };
   return (
-    <div className="page grid2">
-      <div className="col">
-        <KeyList />
-        <LayerEditor />
-      </div>
-      <div className="col">
-        <GroupMatrix />
-        <MeteringPanel />
-      </div>
+    <div className="page io-page setup-page">
+      <nav className="io-sections" aria-label="Setup section">
+        {SETUP_SECTIONS.map(([id, label]) => (
+          <button key={id} className={'io-sec' + (section === id ? ' on' : '')} onClick={() => choose(id)}>
+            {label}
+          </button>
+        ))}
+      </nav>
+      {section === 'keys' && (
+        <div className="setup-fill grid2">
+          <KeyList />
+          <LayerEditor />
+        </div>
+      )}
+      {section === 'metering' && <div className="setup-fill"><MeteringPanel /></div>}
+      {section === 'plugins' && <div className="setup-fill"><PluginsPanel /></div>}
+      {section === 'talkback' && <div className="setup-fill"><TalkbackPanel /></div>}
+      {section === 'surfaces' && (
+        <div className="setup-fill grid2">
+          <SurfacesPanel />
+          <div className="col">
+            <MidiPanel />
+            <OscPanel />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

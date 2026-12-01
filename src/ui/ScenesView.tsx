@@ -4,104 +4,194 @@ import type { SafePart } from '../core/types';
 import { createdBuses } from '../core/buses';
 import { newId } from '../core/defaults';
 import { stateOnly, useConsole } from '../core/store';
-import type { Scene, SceneScope } from '../core/types';
-import { ConfirmButton, Toggle } from './controls';
+import type { Scene, SceneRecallScope } from '../core/types';
+import { ConfirmButton } from './controls';
 import { nextCue, sceneChanges } from '../core/cues';
 import { Pager } from './Pager';
 
-const SCOPE_LABELS: Record<keyof SceneScope, string> = { channels: 'Channels', buses: 'Buses', main: 'Main LR', dcas: 'DCAs', muteGroups: 'Mute groups' };
+const PARAM_GROUPS: SafePart[] = ['name', 'input', 'pan', 'routing', 'mute', 'fader', 'sends', 'groups', 'inserts'];
+const partLabel = (p: SafePart) => (p === 'input' ? 'Input' : p === 'inserts' ? 'Plugins' : SAFE_PARTS.find((x) => x.id === p)?.label ?? p);
 
 export function ScenesView() {
+  const [tab, setTab] = useState<'scenes' | 'safes'>('scenes');
+  return (
+    <div className="page scenes-page">
+      <nav className="scenes-side" aria-label="Scenes pages">
+        <button className={tab === 'scenes' ? 'on' : ''} onClick={() => setTab('scenes')}>Scenes</button>
+        <button className={tab === 'safes' ? 'on' : ''} onClick={() => setTab('safes')}>Recall safe</button>
+      </nav>
+      {tab === 'scenes' ? <ScenesTab /> : <SafesPanel />}
+    </div>
+  );
+}
+
+function ScenesTab() {
   const s = useConsole();
-  const scopeKeys: (keyof SceneScope)[] = ['channels', 'buses', 'main', 'dcas', 'muteGroups'];
-  const store = () => {
+  const [sel, setSel] = useState<string | null>(s.currentScene ?? s.scenes[0]?.id ?? null);
+  const selected = s.scenes.find((x) => x.id === sel) ?? s.scenes.find((x) => x.id === s.currentScene) ?? s.scenes[0];
+  const idx = selected ? s.scenes.indexOf(selected) : -1;
+  const setScene = (id: string, patch: Partial<Scene>) => s.update((st) => ({ scenes: st.scenes.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
+  const storeNew = () => {
     const id = newId('sc');
-    s.update((st) => ({ scenes: [...st.scenes, { id, name: `Scene ${st.scenes.length + 1}`, snapshot: takeSnapshot(st) }], currentScene: id }));
+    s.update((st) => {
+      const at = selected ? st.scenes.findIndex((x) => x.id === selected.id) + 1 : st.scenes.length;
+      const scenes = st.scenes.slice();
+      scenes.splice(at, 0, { id, name: `Scene ${st.scenes.length + 1}`, snapshot: takeSnapshot(st) });
+      return { scenes, currentScene: id };
+    });
+    setSel(id);
   };
-  const move = (i: number, d: number) =>
+  const copy = () => {
+    if (!selected) return;
+    const id = newId('sc');
+    s.update((st) => {
+      const scenes = st.scenes.slice();
+      scenes.splice(idx + 1, 0, { ...structuredClone(selected), id, name: `${selected.name} copy`, cue: undefined });
+      return { scenes };
+    });
+    setSel(id);
+  };
+  const move = (d: number) =>
+    selected &&
     s.update((st) => {
       const n = st.scenes.slice();
-      const j = i + d;
+      const j = idx + d;
       if (j < 0 || j >= n.length) return {};
-      [n[i], n[j]] = [n[j], n[i]];
+      [n[idx], n[j]] = [n[j], n[idx]];
       return { scenes: n };
     });
-
-  const [preview, setPreview] = useState<string | null>(null);
-  const setScene = (id: string, patch: Partial<Scene>) => s.update((st) => ({ scenes: st.scenes.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
   const standby = nextCue(s);
-  const shown = s.scenes.find((x) => x.id === preview) ?? standby;
 
   return (
-    <div className="page grid2">
-      <div className="panel">
+    <div className="scenes-main">
+      <section className="scenes-list-col">
+        <div className="scene-tools">
+          <button className="go" title="Store the mix as a new scene, after the selected one" onClick={storeNew}>Store new</button>
+          <ConfirmButton ask="Overwrite?" title="Overwrite the selected scene with the mix as it is now" onConfirm={() => selected && setScene(selected.id, { snapshot: takeSnapshot(s) })}>
+            Update
+          </ConfirmButton>
+          <button disabled={!selected} onClick={() => selected && s.dispatch({ type: 'scene.recall', args: { id: selected.id } })}>Recall</button>
+          <button disabled={!selected} onClick={copy}>Copy</button>
+          <button disabled={idx <= 0} title="Move up" onClick={() => move(-1)}>↑</button>
+          <button disabled={idx < 0 || idx >= s.scenes.length - 1} title="Move down" onClick={() => move(1)}>↓</button>
+          <ConfirmButton ask="Delete?" title="Delete the selected scene" onConfirm={() => selected && s.update((st) => ({ scenes: st.scenes.filter((x) => x.id !== selected.id) }))}>
+            Delete
+          </ConfirmButton>
+        </div>
         <StandbyPanel standby={standby} />
-        <div className="panel-title row between">
-          <span>Cue list</span>
-          <div className="row">
-            <button onClick={store}>+ Store new</button>
-          </div>
+        <div className="scene-list" role="listbox" aria-label="Scenes">
+          {!s.scenes.length && <p className="hint">No scenes yet: set up the mix and press Store new.</p>}
+          {s.scenes.map((sc, i) => (
+            <div
+              key={sc.id}
+              role="option"
+              aria-selected={sc.id === selected?.id}
+              className={'scene-row' + (sc.id === selected?.id ? ' sel' : '') + (sc.id === s.currentScene ? ' current' : '')}
+              onClick={() => setSel(sc.id)}
+              onDoubleClick={() => s.dispatch({ type: 'scene.recall', args: { id: sc.id } })}
+              title="Click to select · double-click to recall"
+            >
+              <input className="scene-cue" value={sc.cue ?? ''} placeholder={String(i + 1)} aria-label="Cue number" onClick={(e) => e.stopPropagation()} onChange={(e) => setScene(sc.id, { cue: e.target.value || undefined })} />
+              {sc.id === selected?.id ? (
+                <input className="scene-name" value={sc.name} aria-label="Scene name" onChange={(e) => setScene(sc.id, { name: e.target.value })} />
+              ) : (
+                <span className="scene-name">{sc.name}</span>
+              )}
+              {sc.fadeMs ? <span className="scene-fade-tag">{sc.fadeMs / 1000}s</span> : null}
+              {sc.scope && (sc.scope.off?.length || sc.scope.skip?.length || sc.scope.pluginsOff?.length) ? <span className="scene-scope-tag" title="This scene recalls only part of the console">scope</span> : null}
+            </div>
+          ))}
         </div>
-        {!s.scenes.length && <p className="hint">No scenes yet.</p>}
-        <table className="list">
-          <tbody>
-            {s.scenes.map((sc, i) => (
-              <tr key={sc.id} className={sc.id === s.currentScene ? 'current' : ''}>
-                <td className="cue-num">
-                  <input value={sc.cue ?? ''} placeholder={String(i + 1)} aria-label="Cue number" onChange={(e) => setScene(sc.id, { cue: e.target.value || undefined })} />
-                </td>
-                <td>
-                  <input value={sc.name} aria-label="Cue name" onChange={(e) => setScene(sc.id, { name: e.target.value })} />
-                  <input className="cue-notes" value={sc.notes ?? ''} placeholder="Notes" aria-label="Cue notes" onChange={(e) => setScene(sc.id, { notes: e.target.value || undefined })} />
-                </td>
-                <td className="scene-fade" title="Fade time when this scene is recalled: faders, sends, pan and gain glide; mutes, routing and plugins switch at the start. 0 = instant.">
-                  <input
-                    type="number"
-                    min={0}
-                    max={60}
-                    step={0.5}
-                    value={(sc.fadeMs ?? 0) / 1000}
-                    onChange={(e) => {
-                      const sec = Math.max(0, Math.min(60, Number(e.target.value) || 0));
-                      s.update((st) => ({ scenes: st.scenes.map((x) => (x.id === sc.id ? { ...x, fadeMs: Math.round(sec * 1000) } : x)) }));
-                    }}
-                  />
-                  <span className="hint">s fade</span>
-                </td>
-                <td>
-                  <button className="go" onClick={() => s.dispatch({ type: 'scene.recall', args: { id: sc.id } })}>Recall</button>
-                  <button className={preview === sc.id ? 'on' : ''} title="Show what recalling this cue would change" onClick={() => setPreview(preview === sc.id ? null : sc.id)}>Changes</button>
-                  <ConfirmButton
-                    ask="Overwrite?"
-                    title="Overwrite with the current mix"
-                    onConfirm={() => s.update((st) => ({ scenes: st.scenes.map((x) => (x.id === sc.id ? { ...x, snapshot: takeSnapshot(st) } : x)) }))}
-                  >
-                    Update
-                  </ConfirmButton>
-                  <button className="icon-btn" onClick={() => move(i, -1)}>↑</button>
-                  <button className="icon-btn" onClick={() => move(i, 1)}>↓</button>
-                  <ConfirmButton className="icon-btn" title="Delete scene" onConfirm={() => s.update((st) => ({ scenes: st.scenes.filter((x) => x.id !== sc.id) }))}>
-                    ✕
-                  </ConfirmButton>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      </section>
+      {selected ? (
+        <section className="scenes-detail">
+          <ScopePanel scene={selected} />
+          <div className="scene-bottom">
+            <div className="panel scene-notes">
+              <div className="panel-title row between">
+                <span>Notes</span>
+                <label className="hint scene-fade-edit" title="Fade time when this scene is recalled: faders, sends, pan and gain glide; mutes, routing and plugins switch at the start. 0 = instant.">
+                  Fade
+                  <input type="number" min={0} max={60} step={0.5} value={(selected.fadeMs ?? 0) / 1000} onChange={(e) => setScene(selected.id, { fadeMs: Math.round(Math.max(0, Math.min(60, Number(e.target.value) || 0)) * 1000) })} />
+                  s
+                </label>
+              </div>
+              <textarea value={selected.notes ?? ''} placeholder="What happens at this scene (shown on standby)" onChange={(e) => setScene(selected.id, { notes: e.target.value || undefined })} />
+            </div>
+            <ChangesPanel scene={selected} isStandby={false} />
+          </div>
+        </section>
+      ) : (
+        <section className="scenes-detail empty"><p className="hint">Store a scene to set its scope and notes.</p></section>
+      )}
+    </div>
+  );
+}
+
+/** LV1-style scope for one scene: which parameters and which strips it recalls. Lit = recalled. */
+function ScopePanel({ scene }: { scene: Scene }) {
+  const s = useConsole();
+  const sc = scene.scope ?? {};
+  const set = (next: SceneRecallScope) => s.update((st) => ({ scenes: st.scenes.map((x) => (x.id === scene.id ? { ...x, scope: next } : x)) }));
+  const toggleIn = <T,>(list: T[] | undefined, v: T) => (list?.includes(v) ? list.filter((x) => x !== v) : [...(list ?? []), v]);
+  const setMany = (keys: string[], on: boolean) => set({ ...sc, skip: on ? (sc.skip ?? []).filter((k) => !keys.includes(k)) : [...new Set([...(sc.skip ?? []), ...keys])] });
+  const allOn = !sc.off?.length && !sc.skip?.length && !sc.pluginsOff?.length;
+  const buses = createdBuses(s);
+  const strips: { label: string; keys: { key: string; text: string; title: string }[] }[] = [
+    { label: 'Channels', keys: s.channels.map((c, i) => ({ key: c.id, text: String(i + 1), title: c.name })) },
+    { label: 'Buses', keys: buses.map((b) => ({ key: b.id, text: b.id.replace('bus', ''), title: b.name })) },
+    { label: 'DCAs', keys: s.dcas.map((d, i) => ({ key: d.id, text: String(i + 1), title: d.name })) },
+    { label: 'Main', keys: [{ key: 'main', text: 'LR', title: 'Main LR' }, { key: 'mutes', text: 'M', title: 'Mute groups (on / off)' }] },
+  ];
+  const globalOff = (Object.keys(s.sceneScope) as (keyof typeof s.sceneScope)[]).filter((k) => !s.sceneScope[k]);
+  return (
+    <div className="panel scope-panel">
+      <div className="panel-title row between">
+        <span>Scope · {scene.name}</span>
+        <button className={'scope-btn all' + (allOn ? ' on' : '')} title="Recall everything / nothing" onClick={() => set(allOn ? { off: [...PARAM_GROUPS], skip: strips.flatMap((g) => g.keys.map((k) => k.key)), pluginsOff: [0, 1, 2, 3, 4, 5, 6, 7] } : {})}>
+          ALL
+        </button>
       </div>
-      <div className="col">
-        {shown && <ChangesPanel scene={shown} isStandby={shown === standby && preview !== shown.id} />}
-        <div className="panel">
-          <div className="panel-title">Recall scope</div>
-          <div className="row wrap">
-            {scopeKeys.map((k) => (
-              <Toggle key={k} on={s.sceneScope[k]} onClick={() => s.update((st) => ({ sceneScope: { ...st.sceneScope, [k]: !st.sceneScope[k] } }))}>
-                {SCOPE_LABELS[k]}
-              </Toggle>
-            ))}
-          </div>
+      {globalOff.length > 0 && (
+        <p className="hint scope-legacy">
+          This show's old scope switch leaves out every {globalOff.join(', ')} in all scenes.{' '}
+          <button onClick={() => s.update(() => ({ sceneScope: { channels: true, buses: true, main: true, dcas: true, muteGroups: true } }))}>Use each scene's scope only</button>
+        </p>
+      )}
+      <div className="scope-params">
+        <div className="scope-group">
+          {PARAM_GROUPS.map((p) => (
+            <button key={p} className={'scope-btn' + (!sc.off?.includes(p) ? ' on' : '')} title={SAFE_PARTS.find((x) => x.id === p)?.about} onClick={() => set({ ...sc, off: toggleIn(sc.off, p) })}>
+              {partLabel(p)}
+            </button>
+          ))}
         </div>
-        <SafesPanel />
+        <div className="scope-group plugins">
+          {Array.from({ length: 8 }, (_, i) => (
+            <button key={i} className={'scope-btn' + (!sc.pluginsOff?.includes(i) && !sc.off?.includes('inserts') ? ' on' : '')} disabled={sc.off?.includes('inserts')} title={`Plugin slot ${i + 1}: off = whatever is in that slot now stays`} onClick={() => set({ ...sc, pluginsOff: toggleIn(sc.pluginsOff, i) })}>
+              Plugin {i + 1}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="scope-strips">
+        {strips.filter((g) => g.keys.length).map((g) => {
+          const on = g.keys.filter((k) => !sc.skip?.includes(k.key)).length;
+          return (
+            <div key={g.label} className={'scope-strip-group sg-' + g.label.toLowerCase()}>
+              <button className="scope-label" title={`All ${g.label.toLowerCase()} in / out`} onClick={() => setMany(g.keys.map((k) => k.key), on < g.keys.length)}>
+                {g.label}
+              </button>
+              <div className="scope-cells">
+                {g.keys.map((k) => (
+                  <button key={k.key} className={'scope-btn cell' + (!sc.skip?.includes(k.key) ? ' on' : '')} title={k.title} onClick={() => set({ ...sc, skip: toggleIn(sc.skip, k.key) })}>
+                    {k.text}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

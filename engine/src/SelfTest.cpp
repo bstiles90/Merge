@@ -1279,6 +1279,29 @@ void testOsc()
     osc.listen (0);
 }
 
+/** Channel meters read where Setup says: before gain, after gain, after plugins, after the fader. */
+void testMeterPoints()
+{
+    std::cout << "Meter points" << std::endl;
+    Mixer m;
+    m.prepare (kSr, kBlock, 0, 4);
+    float read[4] {};
+    for (int point = 0; point < 4; ++point)
+    {
+        auto plan = tonePlan (1, "[]", "[]", 0.25f); // fader at 0.25
+        plan.getDynamicObject()->setProperty ("meterPoint", point);
+        plan["channels"][0].getDynamicObject()->setProperty ("gain", 0.5); // gain halves it
+        m.setPlan (parsePlan (plan, kSr, nullptr, nullptr));
+        render (m, 10, 10);
+        m.meters[0].l.exchange (0);
+        render (m, 10, 10);
+        read[point] = m.meters[0].l.exchange (0);
+    }
+    check (std::abs (read[1] - 0.5f * read[0]) < 1e-3f && std::abs (read[2] - read[1]) < 1e-3f && std::abs (read[3] - 0.25f * read[2]) < 1e-3f,
+           "channel meters read before gain, after gain, after plugins, after the fader",
+           juce::String (read[0], 3) + " / " + juce::String (read[1], 3) + " / " + juce::String (read[2], 3) + " / " + juce::String (read[3], 3));
+}
+
 /** Soak-test report: samples and events on disk, read back into stats and pass/fail checks. */
 void testSoakReport()
 {
@@ -1497,6 +1520,7 @@ int runSelfTest (const juce::StringArray& args)
     testOsc();
     testPreroll();
     testSoakReport();
+    testMeterPoints();
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURE(S)") << std::endl;
     return failures;
 }

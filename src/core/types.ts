@@ -251,6 +251,18 @@ export interface Scene {
   cue?: string;
   /** what happens at this cue (shown on standby, e.g. "Pastor walks up, lav on") */
   notes?: string;
+  /** what this scene recalls (LV1-style scope); missing = everything */
+  scope?: SceneRecallScope;
+}
+
+/** A scene's recall scope, stored as what's left out (so new parameters and strips are in). */
+export interface SceneRecallScope {
+  /** parameter groups not recalled */
+  off?: SafePart[];
+  /** plugin slots not recalled (0-7): the slot keeps whatever is in it now */
+  pluginsOff?: number[];
+  /** strips not recalled: 'ch3', 'bus2', 'dca1', 'main', 'mutes' (mute group on/off) */
+  skip?: string[];
 }
 
 export interface Clip {
@@ -329,6 +341,9 @@ export interface ConsoleState {
   truePeakCeiling: number;
   /** meters turn from green to yellow here (dBFS): -10 like Waves LV1, -18 like dLive / Wing / M32 / CL */
   meterYellowDb?: number;
+  /** where channel meters read: 0 before gain (raw input), 1 after gain (before plugins, the
+   *  default), 2 after plugins (before the fader), 3 after the fader */
+  meterPoint?: 0 | 1 | 2 | 3;
   /** user macros (timed multi-step sequences) */
   macros?: Macro[];
   /** macros running right now (not saved) */

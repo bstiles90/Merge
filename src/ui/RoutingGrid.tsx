@@ -12,8 +12,9 @@ import { useNative } from '../native/bridge';
 import { MonoStereoSwitch } from './Strip';
 import { useEngine, useEngineInputs } from './useEngine';
 import { Pager, rangeLabels, usePages } from './Pager';
+import { GroupMatrix } from './GroupMatrix';
 
-type View = 'input' | 'internal' | 'output';
+type View = 'input' | 'internal' | 'groups' | 'output';
 
 function ColorDot({ value, onChange }: { value: string; onChange: (c: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -278,6 +279,7 @@ function OutputGrid() {
 const VIEWS: { id: View; label: string; about: string }[] = [
   { id: 'input', label: 'INPUT', about: 'Which interface input (or test source) feeds each channel. A stereo channel takes the input you click and the next one.' },
   { id: 'internal', label: 'INTERNAL', about: 'Where each channel goes after its fader and pan (Main LR and / or buses), and where each bus goes. Sends are on each strip; a small dot shows a send.' },
+  { id: 'groups', label: 'GROUPS', about: 'Which channels each DCA and mute group controls.' },
   { id: 'output', label: 'OUTPUT', about: 'What feeds each physical output of the interface: Main LR, the monitor, or a bus.' },
 ];
 
@@ -308,12 +310,13 @@ export function RoutingGrid() {
             </button>
           ))}
         </div>
-
+        <span className="rg-desc">{VIEWS.find((v) => v.id === view)?.about}</span>
       </div>
       <div className="rg-scroll">
         {view === 'input' && <InputGrid />}
         {view === 'input' && !inputsOpen && <p className="hint rg-empty">No audio interface open.</p>}
         {view === 'internal' && <InternalGrid />}
+        {view === 'groups' && <GroupMatrix />}
         {view === 'output' && <OutputGrid />}
       </div>
     </div>

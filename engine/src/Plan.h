@@ -109,6 +109,9 @@ struct MixPlan
     std::array<int, kNumBuses> busOrder {};
     MainPlan main;
     int monitorSource = -2; // -2 main, -3 cue, 0..7 bus
+    /** where channel meters read: 0 before gain (raw input), 1 after gain (before plugins),
+        2 after plugins (before the fader), 3 after the fader */
+    int meterPoint = 1;
     float monitorGain = 1;
     std::vector<OutputRoute> outputs;
     float talkbackGain = 0;
