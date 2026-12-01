@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { createdBuses, routableBuses } from '../core/buses';
+import { createdBuses } from '../core/buses';
 import { useConsole } from '../core/store';
+import { visibleChannels } from '../core/channels';
 import type { OutputSource, StripRef } from '../core/types';
 import { enableMidi, midiStatus, onMidiChange, startLearn } from '../control/midi';
-import { Toggle } from './controls';
 import { useEngine, useEngineInputs } from './useEngine';
 import { NativePanel } from './NativePanel';
 import { useNative } from '../native/bridge';
@@ -193,7 +193,8 @@ export function OutputPatch() {
       }
       return { io: { ...st.io, outputPatch: patch } };
     });
-  const sources = [{ id: 'monitor', name: 'Monitor (CR)' }, { id: 'main', name: 'Main LR (PGM)' }, ...createdBuses(s).map((b) => ({ id: b.id, name: b.name }))];
+  const sources = [{ id: 'monitor', name: 'Monitor (CR)' }, { id: 'main', name: 'Main LR (PGM)' }, ...createdBuses(s).map((b) => ({ id: b.id, name: b.name })),
+    ...visibleChannels(s).map((c) => ({ id: c.id, name: `${c.name} (direct)` }))];
   return (
     <div className="panel">
       <div className="panel-title">Output patch</div>
@@ -211,47 +212,6 @@ export function OutputPatch() {
               ))}
             </select>
           </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function TalkbackPanel() {
-  const s = useConsole();
-  const { devices, channelsFor, channelName } = useEngineInputs();
-  const tb = s.talkback;
-  const up = (p: Partial<typeof tb>) => s.update((st) => ({ talkback: { ...st.talkback, ...p } }));
-  return (
-    <div className="panel">
-      <div className="panel-title">Talkback</div>
-      <div className="row wrap">
-        <select value={tb.deviceId ?? ''} onChange={(e) => up({ deviceId: e.target.value || undefined })}>
-          <option value="">Talkback mic…</option>
-          {devices.map((d) => (
-            <option key={d.deviceId} value={d.deviceId}>
-              {d.label || d.deviceId.slice(0, 8)}
-            </option>
-          ))}
-        </select>
-        <select value={tb.deviceChannel} onChange={(e) => up({ deviceChannel: Number(e.target.value) })}>
-          {Array.from({ length: channelsFor(tb.deviceId) }, (_, i) => (
-            <option key={i} value={i}>
-              {channelName(tb.deviceId, i)}
-            </option>
-          ))}
-        </select>
-        <Toggle on={tb.active} onClick={() => up({ active: !tb.active })}>TALK</Toggle>
-      </div>
-      <div className="chips">
-        {routableBuses(s).map((b) => (
-          <button
-            key={b.id}
-            className={'chip' + (tb.destinations.includes(b.id) ? ' on' : '')}
-            onClick={() => up({ destinations: tb.destinations.includes(b.id) ? tb.destinations.filter((x) => x !== b.id) : [...tb.destinations, b.id] })}
-          >
-            {b.name}
-          </button>
         ))}
       </div>
     </div>
@@ -323,7 +283,6 @@ export function PatchView() {
       <div className="col">
         <NativePanel />
         {!nativeOn && <DevicesPanel />}
-        <TalkbackPanel />
         <MidiPanel />
       </div>
       <InputPatch />

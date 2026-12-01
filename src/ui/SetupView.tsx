@@ -7,7 +7,7 @@ import { StripRefSelect } from './Pages';
 import { deletePage } from '../core/layers';
 import { KeyEditor } from './UserKeys';
 import { PluginsPanel } from './NativePanel';
-import { MidiPanel, TalkbackPanel } from './PatchView';
+import { MidiPanel } from './PatchView';
 import { SurfacesPanel } from './SurfacesPanel';
 import { OscPanel } from './OscPanel';
 
@@ -142,12 +142,11 @@ function MeteringPanel() {
   );
 }
 
-type SetupSection = 'keys' | 'metering' | 'plugins' | 'talkback' | 'surfaces';
+type SetupSection = 'keys' | 'metering' | 'plugins' | 'surfaces';
 const SETUP_SECTIONS: [SetupSection, string][] = [
   ['keys', 'Keys & pages'],
   ['metering', 'Metering'],
   ['plugins', 'Plugins'],
-  ['talkback', 'Talkback'],
   ['surfaces', 'Control surfaces'],
 ];
 
@@ -185,7 +184,6 @@ export function SetupView() {
       )}
       {section === 'metering' && <div className="setup-fill"><MeteringPanel /></div>}
       {section === 'plugins' && <div className="setup-fill"><PluginsPanel /></div>}
-      {section === 'talkback' && <div className="setup-fill"><TalkbackPanel /></div>}
       {section === 'surfaces' && (
         <div className="setup-fill grid2">
           <SurfacesPanel />

@@ -129,9 +129,6 @@ function Monitor() {
               {solo ? 'CLR SOLO' : 'NO SOLO'}
             </Toggle>
           </div>
-          <div className="row">
-            <Toggle on={s.talkback.active} onClick={() => s.dispatch({ type: 'talkback.toggle', args: {} })} small>TALK</Toggle>
-          </div>
         </div>
         <Knob label="Level" value={s.monitor.levelDb} min={-60} max={10} defaultValue={0} format={fmtDb} onChange={(levelDb) => s.update((st) => ({ monitor: { ...st.monitor, levelDb } }))} />
       </div>

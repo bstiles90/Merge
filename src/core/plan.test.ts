@@ -63,10 +63,24 @@ describe('mix plan for the native engine', () => {
     expect(p.buses.find((b) => b.id === 'bus3')!.cuePre + p.buses.find((b) => b.id === 'bus3')!.cuePost).toBe(0);
   });
 
-  it('dims the monitor during talkback', () => {
+  it('sends a direct out only for channels an output is patched from, with their tap', () => {
+    const s = defaultState();
+    s.io = { ...s.io, outputPatch: [{ src: 'main', side: 0 }, { src: 'main', side: 1 }, { src: 'ch3', side: 0 }] };
+    s.channels = s.channels.map((c) => (c.id === 'ch3' ? { ...c, directTap: 'post' } : c));
+    const p = buildMixPlan(s);
+    expect(p.channels[2].direct).toBe('post');
+    expect(p.channels[0].direct).toBeUndefined();
+    expect(p.outputs[2]).toEqual({ src: 'ch3', side: 0 });
+    // the default tap: after the plugins, before the fader
+    s.io.outputPatch[3] = { src: 'ch1', side: 0 };
+    expect(buildMixPlan(s).channels[0].direct).toBe('pre');
+  });
+
+  it('talkback no longer reaches the plan (direct outs replace it)', () => {
     const s = defaultState();
     const on = runAction(s, { type: 'talkback.toggle', args: {} });
-    expect(buildMixPlan(on).monitor.gain).toBeCloseTo(buildMixPlan(s).monitor.gain * dbToGain(-20), 6);
+    expect(buildMixPlan(on).monitor.gain).toBeCloseTo(buildMixPlan(s).monitor.gain, 6);
+    expect('talkback' in buildMixPlan(on)).toBe(false);
   });
 
   it('lists inserts without heavy plugin state', () => {

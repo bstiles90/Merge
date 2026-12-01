@@ -1535,3 +1535,10 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 /* routing column names wrap (up to 3 lines) instead of ending in "…"; the full name is the tooltip */
 .rg-col-head { min-width: 58px; max-width: 80px; }
 .rg-col-label { white-space: normal; overflow-wrap: break-word; word-break: normal; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.15; font-size: 11px; }
+/* direct outs: the OUTPUT grid's channel column and the inspector row */
+.rg-direct { padding: 2px 6px; white-space: nowrap; }
+.rg-direct-wrap { display: inline-flex; gap: 4px; align-items: center; }
+.rg-direct select { max-width: 150px; font-size: 12px; }
+.rg-direct select.on { border-width: 1.5px; border-style: solid; color: var(--text-primary); }
+.direct-out { gap: 6px; flex-wrap: wrap; }
+.direct-out select { font-size: 12px; max-width: 170px; }

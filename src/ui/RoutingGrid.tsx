@@ -15,6 +15,7 @@ import { channelLabels, Pager, rangeLabels, usePages } from './Pager';
 import { visibleChannels } from '../core/channels';
 import { UnusedToggle } from './UnusedToggle';
 import { GroupMatrix } from './GroupMatrix';
+import { DirectTapSelect, setOutput } from './DirectOut';
 
 type View = 'input' | 'internal' | 'groups' | 'output';
 
@@ -250,6 +251,7 @@ function OutputGrid() {
         <tr>
           <th className="rg-corner">Output ↓ · Source →</th>
           {sources.map((x) => <ColHead key={`${x.src}:${x.side}`} label={x.label} sub={x.sub} color={x.color} group={x.group} />)}
+          <ColHead label="Channel direct" sub="DIRECT OUT" title="A channel straight to this output (talkback mic to a channel on the main console, a feed to a recorder). Where it's taken from is set per channel." group />
         </tr>
       </thead>
       <tbody>
@@ -271,6 +273,7 @@ function OutputGrid() {
                   </td>
                 );
               })}
+              <td className="rg-direct group-start"><DirectCell out={i} cur={cur} /></td>
             </tr>
           );
         })}
@@ -280,11 +283,34 @@ function OutputGrid() {
   );
 }
 
+/** OUTPUT grid: pick a channel whose direct out feeds this output (and where it's taken). */
+function DirectCell({ out, cur }: { out: number; cur: OutputSource | null | undefined }) {
+  const s = useConsole();
+  const chans = visibleChannels(s);
+  const curCh = cur ? s.channels.find((c) => c.id === cur.src) : undefined;
+  const list = curCh && !chans.includes(curCh) ? [curCh, ...chans] : chans;
+  const value = curCh ? `${curCh.id}:${cur!.side}` : '';
+  return (
+    <span className="rg-direct-wrap">
+      <select value={value} className={curCh ? 'on' : ''} style={curCh ? { borderColor: curCh.color } : undefined}
+        onChange={(e) => { const [src, side] = e.target.value.split(':'); setOutput(s, out, e.target.value ? { src, side: Number(side) as 0 | 1 } : null); }}>
+        <option value="">—</option>
+        {list.flatMap((c) =>
+          c.stereo
+            ? [<option key={c.id + '0'} value={`${c.id}:0`}>{c.id.slice(2)} {c.name} L</option>, <option key={c.id + '1'} value={`${c.id}:1`}>{c.id.slice(2)} {c.name} R</option>]
+            : [<option key={c.id} value={`${c.id}:0`}>{c.id.slice(2)} {c.name}</option>],
+        )}
+      </select>
+      {curCh && <DirectTapSelect ch={curCh} />}
+    </span>
+  );
+}
+
 const VIEWS: { id: View; label: string; about: string }[] = [
   { id: 'input', label: 'INPUT', about: 'Which interface input (or test source) feeds each channel. A stereo channel takes the input you click and the next one.' },
   { id: 'internal', label: 'INTERNAL', about: 'Where each channel goes after its fader and pan (Main LR and / or buses), and where each bus goes. Sends are on each strip; a small dot shows a send.' },
   { id: 'groups', label: 'GROUPS', about: 'Which channels each DCA and mute group controls.' },
-  { id: 'output', label: 'OUTPUT', about: 'What feeds each physical output of the interface: Main LR, the monitor, or a bus.' },
+  { id: 'output', label: 'OUTPUT', about: 'What feeds each physical output of the interface: Main LR, the monitor, a bus, or one channel (its direct out).' },
 ];
 
 export function RoutingGrid() {

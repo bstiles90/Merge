@@ -336,6 +336,8 @@ void Mixer::prepare (double sr, int block, int, int)
     for (auto& d : cueDirectPdc) d.prepare (pdcLen, fade);
     for (auto& d : mainDelay) d.prepare ((int) (2 * sr) + 1, fade); // lip-sync up to 2 s
     chanBuf.setSize (kNumChannels * 2, maxBlock);
+    directBuf.setSize (kNumChannels * 2, maxBlock);
+    directBuf.clear();
     tapBuf.setSize (kNumChannels * 2 * kMaxInserts, maxBlock);
     busBuf.setSize (kNumBuses * 2, maxBlock);
     keyBuf.setSize (kNumStrips * 2, maxBlock);
@@ -611,6 +613,20 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
             constexpr float sqrt2 = juce::MathConstants<float>::sqrt2;
             const float* xl = xs[0];
             const float* xr = stereo ? xs[1] : xs[0];
+            // direct out: after gain or after the plugins copied now; after the fader in the loop below
+            float* dOut[2] = { nullptr, nullptr };
+            if (cp.directTap >= 0)
+            {
+                float* d[2] = { directBuf.getWritePointer (c * 2), directBuf.getWritePointer (c * 2 + 1) };
+                if (cp.directTap == 2) { dOut[0] = d[0]; dOut[1] = d[1]; }
+                else
+                    for (int sd = 0; sd < 2; ++sd)
+                    {
+                        const int side = stereo ? sd : 0;
+                        const float* from = cp.directTap == 0 && (taps & 1u) ? tapBuf.getReadPointer ((c * 2 + side) * kMaxInserts) : xs[side];
+                        juce::FloatVectorOperations::copy (d[sd], from, n);
+                    }
+            }
             for (int i = 0; i < n; ++i)
             {
                 const float sl = xl[i], sr = xr[i];
@@ -619,6 +635,7 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                 const float post = st.post.next (k);
                 postPkL = juce::jmax (postPkL, std::abs (sl * post));
                 postPkR = juce::jmax (postPkR, std::abs (sr * post));
+                if (dOut[0]) { dOut[0][i] = sl * post; dOut[1][i] = sr * post; }
                 const float pl = st.panL.next (k), pr = st.panR.next (k);
                 const float m = post * st.main.next (k);
                 mainL[i] += sl * m * pl;
@@ -892,7 +909,13 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
             const OutputRoute r = o < (int) plan->outputs.size() ? plan->outputs[(size_t) o] : OutputRoute {};
             const float* src = nullptr;
             const int side = juce::jlimit (0, 1, r.side);
-            if (r.source == -2) src = mainBuf.getReadPointer (side);
+            if (r.chan >= 0)
+            {
+                // a channel's direct out: silent while the strip is idle (nothing patched)
+                if (r.chan < kNumChannels && plan->channels[(size_t) r.chan].directTap >= 0 && stripReady[(size_t) r.chan])
+                    src = directBuf.getReadPointer (r.chan * 2 + side);
+            }
+            else if (r.source == -2) src = mainBuf.getReadPointer (side);
             else if (r.source == -1) src = monBuf.getReadPointer (side);
             else if (r.source >= 0 && r.source < kNumBuses) src = busBuf.getReadPointer (r.source * 2 + side);
             if (src) juce::FloatVectorOperations::copy (outPtrs[o], src, n);

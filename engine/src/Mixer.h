@@ -338,6 +338,7 @@ private:
 
     // scratch (allocated in prepare)
     juce::AudioBuffer<float> chanBuf;   // 2 per channel strip: [2c] left / mono, [2c+1] right
+    juce::AudioBuffer<float> directBuf; // 2 per channel: its direct out (only channels an output uses)
     juce::AudioBuffer<float> tapBuf;    // send taps, per channel: [(c * 2 + side) * kMaxInserts + k], k 0 = input
     juce::AudioBuffer<float> busBuf;    // 2 per bus: channel sends in, then the bus output
     juce::AudioBuffer<float> busFeed;   // 2 per bus: what other buses feed into it this block

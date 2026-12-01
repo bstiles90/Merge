@@ -10,7 +10,7 @@ const ADDRESSES: [string, string][] = [
   ['/merge/ch/<n>/level <0–1>', 'Fader position (TouchOSC faders)'],
   ['/merge/ch/<n>/mute [1|0]', 'Also solo (channels); nothing = toggle'],
   ['/merge/play · stop · record · marker', 'Transport'],
-  ['/merge/plugins/bypass [1|0]', 'Also plugins/safe, lock, talkback, dim'],
+  ['/merge/plugins/bypass [1|0]', 'Also plugins/safe, lock, dim'],
 ];
 
 /** OSC in: Bitfocus Companion, TouchOSC, QLab. */

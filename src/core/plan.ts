@@ -134,6 +134,8 @@ export function buildMixPlan(s: ConsoleState) {
         ],
         cue: r(g.cue),
         cuePre: g.cuePre,
+        // direct out: only for channels an output is patched from
+        ...(s.io.outputPatch.some((o) => o?.src === ch.id) ? { direct: ch.directTap ?? 'pre' } : {}),
       };
     }),
     buses: s.buses.map((b) => {
@@ -153,15 +155,10 @@ export function buildMixPlan(s: ConsoleState) {
     main: { out: r(computeMainGain(s)), delayMs: s.main.delayMs, inserts: inserts(s.main.inserts, s, { kind: 'main' }, !!s.main.rackBypass) },
     monitor: {
       source: solo ? 'cue' : s.monitor.source,
-      gain: r(computeMonitorGain(s) * (s.talkback.active ? dbToGain(-20) : 1)),
+      gain: r(computeMonitorGain(s)),
     },
     outputs: s.io.outputPatch,
     meterPoint: s.meterPoint ?? 1,
-    talkback: {
-      gain: s.talkback.active ? r(dbToGain(s.talkback.levelDb)) : 0,
-      input: s.talkback.deviceId ? s.talkback.deviceChannel : -1,
-      dest: s.talkback.destinations,
-    },
   };
 }
 

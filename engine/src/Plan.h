@@ -72,6 +72,10 @@ struct ChannelPlan
     uint32_t tapMask = 0;
     float cue = 0;
     bool cuePre = true;
+    /** direct out (an interface output patched straight from this channel): where it's taken.
+        0 after gain (before the plugins), 1 after the plugins (before the fader), 2 after the
+        fader (and mute); -1 = no output uses it */
+    int directTap = -1;
 };
 
 struct BusPlan
@@ -94,11 +98,12 @@ struct MainPlan
     std::vector<InsertRef> inserts;
 };
 
-/** What feeds a physical output: source index (-2 main, -1 monitor, 0..7 bus) and side. */
+/** What feeds a physical output: source index (-2 main, -1 monitor, 0.. bus) or a channel's direct out, and side. */
 struct OutputRoute
 {
     int source = -3; // -3 = unpatched
     int side = 0;
+    int chan = -1; // >= 0: channel direct out (source is then ignored)
 };
 
 struct MixPlan

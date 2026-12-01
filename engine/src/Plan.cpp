@@ -111,6 +111,8 @@ std::unique_ptr<MixPlan> parsePlan (const juce::var& json, double /*sampleRate*/
                 }
             p.cue = num (c, "cue", 0);
             p.cuePre = flag (c, "cuePre", true);
+            const auto dt = c["direct"].toString();
+            p.directTap = dt == "input" ? 0 : dt == "post" ? 2 : 1; // kept only if an output uses it (below)
         }
     }
 
@@ -186,11 +188,27 @@ std::unique_ptr<MixPlan> parsePlan (const juce::var& json, double /*sampleRate*/
             if (o.isObject())
             {
                 const auto src = o["src"].toString();
-                r.source = src == "main" ? -2 : src == "monitor" ? -1 : busIndex (src);
+                if (src.startsWith ("ch") && src.substring (2).containsOnly ("0123456789"))
+                {
+                    const int c = src.substring (2).getIntValue() - 1;
+                    if (c >= 0 && c < kNumChannels) r.chan = c;
+                }
+                else r.source = src == "main" ? -2 : src == "monitor" ? -1 : busIndex (src);
                 r.side = (int) num (o, "side", 0);
             }
             plan->outputs.push_back (r);
         }
+    // direct outs: only the channels an output takes one from keep it (and need its tap)
+    {
+        std::array<bool, kNumChannels> used {};
+        for (const auto& r : plan->outputs) if (r.chan >= 0) used[(size_t) r.chan] = true;
+        for (int c = 0; c < kNumChannels; ++c)
+        {
+            auto& p = plan->channels[(size_t) c];
+            if (! used[(size_t) c]) p.directTap = -1;
+            else if (p.directTap == 0) p.tapMask |= 1u; // the INPUT tap (after gain, in time with the rest)
+        }
+    }
 
     const auto tb = json["talkback"];
     plan->talkbackGain = num (tb, "gain", 0);

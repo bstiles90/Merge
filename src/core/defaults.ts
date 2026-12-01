@@ -115,7 +115,7 @@ export function defaultUserKeys(): UserKey[] {
     key(2, 'Audience\nMute', PALETTE[0], [{ type: 'muteGroup.toggle', args: { id: 'mg2' } }], { hotkey: 'F2' }),
     key(3, 'Playback\nMute', PALETTE[0], [{ type: 'muteGroup.toggle', args: { id: 'mg3' } }], { hotkey: 'F3' }),
     key(4, 'Cough\nHost 1', PALETTE[1], [{ type: 'channel.mute.toggle', args: { id: 'ch1' } }], { mode: 'momentary', hotkey: 'F4' }),
-    key(5, 'Talkback', PALETTE[2], [{ type: 'talkback.toggle', args: {} }], { mode: 'momentary', hotkey: 'F5' }),
+    key(5, 'Cough\nHost 2', PALETTE[1], [{ type: 'channel.mute.toggle', args: { id: 'ch2' } }], { mode: 'momentary', hotkey: 'F5' }),
     key(6, 'Scene\nPrev', PALETTE[5], [{ type: 'scene.prev', args: {} }], { hotkey: 'F6' }),
     key(7, 'Scene\nGo Next', PALETTE[3], [{ type: 'scene.next', args: {} }], { hotkey: 'F7' }),
     key(8, 'Clear\nSolo', PALETTE[2], [{ type: 'solo.clear', args: {} }], { hotkey: 'F8' }),
@@ -224,7 +224,7 @@ export function defaultState(): ConsoleState {
         { src: 'bus7', side: 1 },
       ],
     },
-    talkback: { active: false, deviceChannel: 0, levelDb: 0, destinations: ['bus1', 'bus8'] },
+    talkback: { active: false, deviceChannel: 0, levelDb: 0, destinations: [] }, // retired (direct outs replace it); kept so older shows open
     midiFaders: [],
     clips: [],
     markers: [],

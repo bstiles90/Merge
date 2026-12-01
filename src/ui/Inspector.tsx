@@ -17,6 +17,7 @@ import { ChannelOutput, MonoStereoSwitch, SendRow, keyName, newInsert, replaceIn
 import { TallMeter } from './StripOverview';
 import { PluginPicker, SidechainPopover } from './PluginPicker';
 import { useEngineInputs } from './useEngine';
+import { DirectOutBlock } from './DirectOut';
 import { closeDrawer } from './uiState';
 
 const panText = (p: number) => (Math.abs(p) < 0.01 ? 'C' : p < 0 ? `L${Math.round(-p * 100)}` : `R${Math.round(p * 100)}`);
@@ -305,6 +306,7 @@ export function Inspector({ ch, closable = true }: { ch: Channel; closable?: boo
           </div>
           <div className="ins-block">
             <div className="ins-row"><span className="ins-label">OUT</span><ChannelOutput ch={ch} /></div>
+            <DirectOutBlock ch={ch} />
             <Groups ch={ch} />
           </div>
           <div className="ins-row ins-flags">

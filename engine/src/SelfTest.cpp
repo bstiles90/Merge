@@ -1302,6 +1302,41 @@ void testMeterPoints()
            juce::String (read[0], 3) + " / " + juce::String (read[1], 3) + " / " + juce::String (read[2], 3) + " / " + juce::String (read[3], 3));
 }
 
+/** Direct outs: an interface output taken straight from a channel, after gain / plugins / fader. */
+void testDirectOuts()
+{
+    std::cout << "Direct outs" << std::endl;
+    Mixer m;
+    m.prepare (kSr, kBlock, 0, 4);
+    auto planFor = [] (const char* tap, float post) {
+        auto plan = tonePlan (1, "[]", "[]", post);
+        plan["channels"][0].getDynamicObject()->setProperty ("gain", 0.5);
+        plan["channels"][0].getDynamicObject()->setProperty ("direct", tap);
+        plan.getDynamicObject()->setProperty ("outputs", juce::JSON::parse (R"([{"src":"ch1","side":0},{"src":"ch1","side":1},{"src":"ch2","side":0},{"src":"main","side":0}])"));
+        return plan;
+    };
+    float lvl[3] {};
+    const char* taps[3] = { "input", "pre", "post" };
+    std::vector<float> last;
+    for (int t = 0; t < 3; ++t)
+    {
+        m.setPlan (parsePlan (planFor (taps[t], 0.25f), kSr, nullptr, nullptr));
+        last = render (m, 30, 10);
+        lvl[t] = last[0];
+    }
+    check (std::abs (lvl[0] - 0.0625f) < 2e-3f && std::abs (lvl[1] - 0.0625f) < 2e-3f && std::abs (lvl[2] - 0.015625f) < 1e-3f,
+           "a direct out is taken after gain, after the plugins, or after the fader",
+           juce::String (lvl[0], 4) + " / " + juce::String (lvl[1], 4) + " / " + juce::String (lvl[2], 4));
+    check (std::abs (last[1] - last[0]) < 1e-4f && last[2] < 1e-6f, "a mono channel's direct out is the same on L and R; an idle channel's is silent",
+           juce::String (last[1], 4) + " / " + juce::String (last[2], 6));
+    m.setPlan (parsePlan (planFor ("pre", 0.0f), kSr, nullptr, nullptr)); // fader down / muted
+    const auto pre = render (m, 30, 10);
+    m.setPlan (parsePlan (planFor ("post", 0.0f), kSr, nullptr, nullptr));
+    const auto post = render (m, 30, 10);
+    check (pre[0] > 0.06f && post[0] < 1e-4f, "pulling the fader (or muting) leaves a pre-fader direct out alone and silences a post-fader one",
+           juce::String (pre[0], 4) + " / " + juce::String (post[0], 5));
+}
+
 /** Soak-test report: samples and events on disk, read back into stats and pass/fail checks. */
 void testSoakReport()
 {
@@ -1521,6 +1556,7 @@ int runSelfTest (const juce::StringArray& args)
     testPreroll();
     testSoakReport();
     testMeterPoints();
+    testDirectOuts();
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURE(S)") << std::endl;
     return failures;
 }

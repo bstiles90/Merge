@@ -90,7 +90,13 @@ export interface Channel {
   recallSafe: boolean;
   /** parts of the strip safe from scene recalls */
   safe?: SafeSet;
+  /** direct out (an interface output patched from this channel in the output patch): taken after
+   *  gain before the plugins ('input'), after the plugins before the fader ('pre', the default),
+   *  or after the fader and mute ('post') */
+  directTap?: DirectTap;
 }
+
+export type DirectTap = 'input' | 'pre' | 'post';
 
 export type BusType = 'aux' | 'mixminus';
 export interface Bus {
@@ -206,7 +212,8 @@ export interface MonitorState {
 
 /** What feeds a physical output channel. */
 export interface OutputSource {
-  src: 'main' | 'monitor' | BusId;
+  /** Main, monitor, a bus, or a channel id (its direct out; a mono channel gives the same on L and R) */
+  src: 'main' | 'monitor' | BusId | ChannelId;
   side: 0 | 1; // L / R
 }
 
