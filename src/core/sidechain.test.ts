@@ -15,7 +15,10 @@ function show(): ConsoleState {
 describe('sidechain', () => {
   it('sends the key to the engine with the plugin', () => {
     const p = buildMixPlan(show());
-    expect(p.channels[1].inserts[0].sc).toEqual({ src: 'ch1', post: false });
+    // post-fader unless pre was chosen: the key follows the mix
+    expect(p.channels[1].inserts[0].sc).toEqual({ src: 'ch1', post: true });
+    const pre = { ...show(), channels: show().channels.map((c) => (c.id === 'ch2' ? { ...c, inserts: [plug('ts', { source: 'ch1', post: false })] } : c)) };
+    expect(buildMixPlan(pre).channels[1].inserts[0].sc).toEqual({ src: 'ch1', post: false });
   });
 
   it('a key taken before the source\'s plugins goes to the engine as input (never post)', () => {

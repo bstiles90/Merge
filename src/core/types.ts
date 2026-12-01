@@ -35,8 +35,8 @@ export interface InsertSlot {
   /** switched off: kept in the show with its settings, but not loaded (e.g. it crashed Merge) */
   offline?: boolean;
   /** sidechain key: the strip ("ch3", "bus2") feeding the plugin's sidechain input, after its
-   *  rack, before its fader (post: after the fader; input: before its plugins, so this plugin
-   *  doesn't wait for that rack and the two run side by side) */
+   *  rack and fader (post, the default when unset), before its fader (post: false), or before its
+   *  plugins (input: this plugin then doesn't wait for that rack) */
   sidechain?: { source: string; post?: boolean; input?: boolean };
 }
 

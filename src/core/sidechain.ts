@@ -1,6 +1,7 @@
 // Sidechain keys: a plugin's sidechain input fed from another strip (Trackspacer on the bass keyed
 // from the kick, a compressor keyed from a vocal...). The engineer picks the source per plugin;
-// the key is the source's signal after its plugin rack, before its fader (or after it: post).
+// the key is the source's signal after its plugin rack and its fader (post, the default: the
+// key follows how it's mixed), or before the fader (pre).
 //
 // What can key what: a channel's plugin from another channel (the engine runs it after that
 // channel); a bus's or Main LR's plugin from any channel or bus that isn't fed by it. A choice that
@@ -53,7 +54,8 @@ export function planSidechain(s: ConsoleState, owner: InsertOwner, ins: InsertSl
   const sc = ins.sidechain;
   if (!sc?.source) return undefined;
   if (!sidechainSources(s, owner).some((x) => x.id === sc.source)) return undefined;
-  return sc.input ? { src: sc.source, post: false, input: true } : { src: sc.source, post: !!sc.post };
+  // post-fader unless pre was chosen: the key follows the mix (fader, mute, DCAs), as on a console
+  return sc.input ? { src: sc.source, post: false, input: true } : { src: sc.source, post: sc.post !== false };
 }
 
 /** Set (or clear) a plugin slot's sidechain source. */

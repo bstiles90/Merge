@@ -264,7 +264,7 @@ function RackSection({ inserts, onSelect, onAdd, onBypass, onReplace, rackBypass
           const addable = !ins && i === nextFree && !!onAdd;
           const lit = !!ins && !ins.bypass && !ins.offline && !rackBypass;
           const state = !ins ? '' : ins.offline ? 'switched off (not loaded, settings kept)' : rackBypass ? 'rack bypassed' : ins.bypass ? 'bypassed' : 'on';
-          const sc = ins?.sidechain ? ` · sidechain from ${keyName(ins.sidechain.source)}${ins.sidechain.input ? ' (before its plugins)' : ins.sidechain.post ? ' (post)' : ''}` : n?.sidechain ? ' · sidechain: none' : '';
+          const sc = ins?.sidechain ? ` · sidechain from ${keyName(ins.sidechain.source)}${ins.sidechain.input ? ' (before its plugins)' : ins.sidechain.post === false ? ' (pre fader)' : ''}` : n?.sidechain ? ' · sidechain: none' : '';
           const openMenu = (el: HTMLElement) => ins && setPicker({ at: el.getBoundingClientRect(), slot: ins });
           return (
             <div
