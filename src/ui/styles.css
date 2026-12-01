@@ -1545,3 +1545,19 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 /* a lit matrix cell stays lit under the pointer (the generic button hover used to grey it out) */
 .cell.on:hover:not(:disabled) { background: var(--plugin); border-color: var(--plugin); filter: brightness(1.15); }
 .cell.mg.on:hover:not(:disabled) { background: var(--mute); border-color: var(--mute); }
+/* the loading screen (start-up, a show opened) */
+.splash { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center; background: var(--surface-0, #111113); animation: splash-in 120ms ease-out; }
+@keyframes splash-in { from { opacity: 0; } to { opacity: 1; } }
+.splash-box { width: min(460px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 14px; }
+.splash-logo { font-size: 34px; font-weight: 800; letter-spacing: 0.32em; color: var(--text-primary); }
+.splash-now { font-size: 15px; color: var(--text-secondary); min-height: 1.3em; }
+.splash-bar { height: 4px; border-radius: 2px; background: var(--surface-control, #2a2a2e); overflow: hidden; }
+.splash-bar span { display: block; height: 100%; background: var(--accent, #0090ff); transition: width 250ms ease-out; }
+.splash-steps { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.splash-steps li { display: grid; grid-template-columns: 18px 90px 1fr; align-items: baseline; gap: 6px; font-size: 13px; color: var(--text-tertiary, #777); }
+.splash-steps li.done, .splash-steps li.now { color: var(--text-primary); }
+.splash-mark { color: var(--ok, #46a758); font-weight: 700; }
+.splash-steps li.now .splash-mark { color: var(--accent, #0090ff); }
+.splash-label { font-weight: 600; }
+.splash-detail { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.splash-skip { align-self: flex-start; margin-top: 8px; font-size: 12px; }

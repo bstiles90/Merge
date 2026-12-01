@@ -144,6 +144,8 @@ interface NativeState {
   stalled?: { slotId: string; plugin: string; strip: string };
   /** sequential plugin loading in progress */
   pluginLoad?: { done: number; total: number; name: string; strip: string };
+  /** the loading screen (app start, a show opened): until the engine, the show and its plugins are ready */
+  splash?: { showReady: boolean };
   /** plugin GUI currently docked in the Merge window */
   docked?: { slotId: string; name: string; width: number; height: number } | null;
   /** the engine can't dock plugin GUIs (e.g. Linux): show parameters instead */
@@ -157,6 +159,8 @@ export const useNative = create<NativeState>(() => ({
   blacklisted: [],
   pdc: 0,
   inserts: {},
+  // the app starts on the loading screen; a browser preview doesn't
+  splash: EMBEDDED ? { showReady: false } : undefined,
 }));
 
 let ws: WebSocket | null = null;
@@ -543,6 +547,7 @@ function onMessage(m: any) {
             uiLog(`could not restore the last show: ${err}`);
           }
         } else uiLog('no saved show found: starting with the default show');
+        if (useNative.getState().splash) useNative.setState({ splash: { showReady: true } });
         autosaveReady = true;
         applyCrashedPlugin(true);
       }
@@ -856,6 +861,8 @@ export function disconnectNative() {
 // ---- a show opened on another computer: its audio files and plugins -------------
 function afterShowOpened() {
   missingSlots.clear();
+  // the loading screen while the show's plugins load (app start, or a show opened later)
+  if (EMBEDDED) useNative.setState({ splash: { showReady: true } });
   useNative.setState({ missingMedia: undefined, missingPlugins: undefined });
   const files = clipFiles(useConsole.getState());
   if (files.length) sendNative({ type: 'media.check', files, showPath: useNative.getState().showPath });

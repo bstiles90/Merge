@@ -22,6 +22,7 @@ import { EMBEDDED } from '../native/embedded';
 import { MultitrackImport } from './MultitrackImport';
 import { IntelligenceView } from './IntelligenceView';
 import { toggleNative } from './NativePanel';
+import { Splash } from './Splash';
 import { chipState, perfBadReason, perfHoldMs } from './perfChip';
 
 type Tab = 'mix' | 'timeline' | 'scenes' | 'setup' | 'io' | 'intel';
@@ -435,6 +436,7 @@ export function App() {
   return (
     <div className="app">
       {s.locked && <LockScreen />}
+      <Splash />
       <header className="topbar">
         <div className="tb-left">
           <WorkspaceSwitcher current={workspace} onChoose={chooseWorkspace} />
