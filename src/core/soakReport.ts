@@ -292,7 +292,7 @@ ${r.checks.map((c) => `<tr><td>${esc(c.name)}</td><td class="res ${cls(c.pass)}"
 
 <h2>Summary</h2>
 <div class="stats">
-${stat('Runtime', fmtDuration(r.duration), `${fmtDuration(r.playingSeconds)} playing${r.recordingSeconds ? `, ${fmtDuration(r.recordingSeconds)} recording` : ''}`)}
+${stat('Runtime', fmtDuration(r.duration), r.playingSeconds || r.recordingSeconds ? `transport rolling ${fmtDuration(r.playingSeconds)}${r.recordingSeconds ? `, ${fmtDuration(r.recordingSeconds)} recording` : ''}` : 'live inputs (transport stopped)')}
 ${stat('DSP load, average', pct(r.dsp.avg), `peak ${pct(r.dsp.peak)}`)}
 ${stat('DSP load, 99th pct', pct(r.dsp.p99), `median ${pct(r.dsp.p50)} · p95 ${pct(r.dsp.p95)} · p99.9 ${pct(r.dsp.p999)}`)}
 ${stat('Deadline misses', String(r.late), `of ${Math.round(r.dsp.blocks).toLocaleString()} blocks`)}
