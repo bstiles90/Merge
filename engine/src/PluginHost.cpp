@@ -523,6 +523,7 @@ void PluginHost::startScan (bool rescanAll)
     scanIndex = 0;
     scanProblems.clear();
     // list the plugin files of every format (fast: nothing is loaded here)
+    const SlowStep slow ("scan: list plugin files");
     for (auto* f : formats.getFormats())
     {
         if (! f->canScanForPlugins()) continue;

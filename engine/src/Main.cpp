@@ -12,7 +12,7 @@
  #include <sys/stat.h>
 #endif
 
-namespace merge { int runSelfTest (const juce::StringArray& args); }
+namespace merge { int runSelfTest (const juce::StringArray& args); int runBench (const juce::StringArray& args); }
 
 /** Opened from Finder / the Start menu there is no terminal, so everything the engine prints
     (plugin loading, errors) would be lost. Then it goes to <app data>/merge.log, line by line so
@@ -79,6 +79,12 @@ public:
                     std::cout << d["id"].toString() << "\t" << d["name"].toString() << std::endl;
             std::fflush (stdout);
             std::_Exit (0);
+        }
+        if (args.contains ("--bench"))
+        {
+            const int r = merge::runBench (args);
+            std::fflush (stdout);
+            std::_Exit (r);
         }
         if (args.contains ("--selftest"))
         {

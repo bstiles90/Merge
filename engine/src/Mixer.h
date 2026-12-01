@@ -144,6 +144,16 @@ private:
         float cur = 0, target = 0;
         void set (float t) noexcept { target = t; }
         float next (float coef) noexcept { cur += (target - cur) * coef; return cur; }
+        /** At its target: snaps there, so a steady block can run as one multiply. Float rounding
+            stalls the one-pole ~1e-5 short of the target for good, so "there" is within 1e-4 of it
+            (relative: 0.0009 dB, far below hearing; a step that small doesn't click). */
+        bool settled() noexcept
+        {
+            if (cur == target) return true;
+            if (std::abs (target - cur) > 1.0e-4f * juce::jmax (1.0f, std::abs (target))) return false;
+            cur = target;
+            return true;
+        }
     };
     struct Delay
     {
@@ -157,8 +167,12 @@ private:
             buf.assign ((size_t) juce::jmax (1, maxSamples), 0.0f);
             pos = 0; lastD = -1; fromD = 0; fadeLeft = 0; fadeLen = juce::jmax (1, fade);
         }
+        /** samples of silence in a row since the last real audio: once it covers the whole line
+            the line is all zeros and more silence changes nothing (an idle bus costs nothing) */
+        int zeroRun = 0;
+        bool allZero() const noexcept { return zeroRun >= (int) buf.size(); }
         // multi-tap use: push one sample, read it back at several delays, then advance
-        void push (float x) noexcept { buf[(size_t) pos] = x; }
+        void push (float x) noexcept { buf[(size_t) pos] = x; zeroRun = 0; }
         float at (int d) const noexcept
         {
             const int n = (int) buf.size();
@@ -177,6 +191,7 @@ private:
         {
             d = juce::jlimit (0, (int) buf.size() - 1, d);
             retarget (d);
+            zeroRun = 0;
             buf[(size_t) pos] = x;
             float y = at (d);
             if (fadeLeft > 0)
@@ -194,19 +209,52 @@ private:
         {
             d = juce::jlimit (0, (int) buf.size() - 1, d);
             retarget (d);
-            if (d == 0 && fadeLeft == 0)
-            {
-                const int len = (int) buf.size();
-                for (int i = 0; i < n;)
-                {
-                    const int chunk = juce::jmin (n - i, len - pos);
-                    std::copy (x + i, x + i + chunk, buf.begin() + pos);
-                    i += chunk;
-                    pos = (pos + chunk) % len;
-                }
-                return;
-            }
+            if (d == 0 && fadeLeft == 0) { write (x, n); return; }
             for (int i = 0; i < n; ++i) x[i] = run (x[i], d);
+        }
+        /** Store a block (the history multi-tap reads use), without reading anything back. */
+        void write (const float* x, int n) noexcept
+        {
+            zeroRun = 0;
+            const int len = (int) buf.size();
+            for (int i = 0; i < n;)
+            {
+                const int chunk = juce::jmin (n - i, len - pos);
+                std::copy (x + i, x + i + chunk, buf.begin() + pos);
+                i += chunk;
+                pos = (pos + chunk) % len;
+            }
+        }
+        /** A block of silence through the line (x is all zeros): the same as process() on zeros,
+            but once the line holds nothing else it only keeps the bookkeeping. Returns false when
+            the output is silent too (x untouched), true when x now holds the line's delayed tail. */
+        bool processSilent (float* x, int n, int d) noexcept
+        {
+            d = juce::jlimit (0, (int) buf.size() - 1, d);
+            if (allZero())
+            {
+                retarget (d);
+                fadeLeft = juce::jmax (0, fadeLeft - n);
+                return false; // every sample in the line is 0: so is the output (x already is)
+            }
+            const int before = zeroRun;
+            process (x, n, d);
+            zeroRun = before + n;
+            return true;
+        }
+        /** Silence into a multi-tap line (push / advance for a block of zeros). */
+        void writeSilent (int n) noexcept
+        {
+            if (allZero()) return; // position doesn't matter in a line of zeros
+            const int len = (int) buf.size();
+            for (int i = 0; i < n;)
+            {
+                const int chunk = juce::jmin (n - i, len - pos);
+                std::fill (buf.begin() + pos, buf.begin() + pos + chunk, 0.0f);
+                i += chunk;
+                pos = (pos + chunk) % len;
+            }
+            zeroRun += n;
         }
     };
     struct ChannelState
@@ -343,6 +391,7 @@ private:
     juce::AudioBuffer<float> tapBuf;    // send taps, per channel: [(c * 2 + side) * kMaxInserts + k], k 0 = input
     juce::AudioBuffer<float> busBuf;    // 2 per bus: channel sends in, then the bus output
     juce::AudioBuffer<float> busFeed;   // 2 per bus: what other buses feed into it this block
+    juce::AudioBuffer<float> busTmp;    // the bus being finished: its cue, or a silent bus's delayed tail
     juce::AudioBuffer<float> busPre;    // the bus being processed, before its fader (for pre sends)
     juce::AudioBuffer<float> mainFromBuses; // buses routed to Main LR
     juce::AudioBuffer<float> mainBuf, cueBuf, monBuf;

@@ -337,6 +337,7 @@ void Mixer::prepare (double sr, int block, int, int)
     for (auto& d : mainDelay) d.prepare ((int) (2 * sr) + 1, fade); // lip-sync up to 2 s
     chanBuf.setSize (kNumChannels * 2, maxBlock);
     directBuf.setSize (kNumChannels * 2, maxBlock);
+    busTmp.setSize (2, maxBlock);
     directBuf.clear();
     tapBuf.setSize (kNumChannels * 2 * kMaxInserts, maxBlock);
     busBuf.setSize (kNumBuses * 2, maxBlock);
@@ -627,6 +628,39 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                         juce::FloatVectorOperations::copy (d[sd], from, n);
                     }
             }
+            // nothing moving (the usual block): whole-block multiply-adds instead of per-sample gains
+            bool steady = st.post.settled() && st.main.settled() && st.panL.settled() && st.panR.settled() && st.cue.settled();
+            for (int a = 0; a < numActive && steady; ++a) steady = st.sends[(size_t) active[a]].settled();
+            if (steady)
+            {
+                using FVO = juce::FloatVectorOperations;
+                auto absMax = [n] (const float* x) { const auto r = FVO::findMinAndMax (x, n); return juce::jmax (-r.getStart(), r.getEnd()); };
+                const float post = st.post.cur, m = post * st.main.cur, pl = st.panL.cur, pr = st.panR.cur, cue = st.cue.cur;
+                peakL = absMax (xl);
+                peakR = stereo ? absMax (xr) : peakL;
+                postPkL = peakL * std::abs (post);
+                postPkR = peakR * std::abs (post);
+                if (dOut[0]) { FVO::multiply (dOut[0], xl, post, n); FVO::multiply (dOut[1], xr, post, n); }
+                if (m != 0) { FVO::addWithMultiply (mainL, xl, m * pl, n); FVO::addWithMultiply (mainR, xr, m * pr, n); }
+                if (cue != 0)
+                {
+                    FVO::addWithMultiply (cueL, xl, cp.cuePre ? cue : cue * pl, n);
+                    FVO::addWithMultiply (cueR, xr, cp.cuePre ? cue : cue * pr, n);
+                }
+                for (int a = 0; a < numActive; ++a)
+                {
+                    const int b = active[a];
+                    const float g = st.sends[(size_t) b].cur;
+                    if (g == 0) continue;
+                    const auto tap = cp.sendTap[(size_t) b];
+                    const float pspK = stereo ? 1.0f : sqrt2;
+                    const float gl = tap == ChannelPlan::Tap::route ? pl : tap == ChannelPlan::Tap::psp ? pl * pspK : 1.0f;
+                    const float gr = tap == ChannelPlan::Tap::route ? pr : tap == ChannelPlan::Tap::psp ? pr * pspK : 1.0f;
+                    FVO::addWithMultiply (busBuf.getWritePointer (b * 2), src[a][0], g * gl, n);
+                    FVO::addWithMultiply (busBuf.getWritePointer (b * 2 + 1), src[a][1], g * gr, n);
+                }
+            }
+            else
             for (int i = 0; i < n; ++i)
             {
                 const float sl = xl[i], sr = xr[i];
@@ -743,13 +777,81 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
             float* lr[2] = { busBuf.getWritePointer (b * 2), busBuf.getWritePointer (b * 2 + 1) };
             if (! busReady[(size_t) b]) // its plugins stalled on a worker: silent this block
                 for (int side = 0; side < 2; ++side) juce::FloatVectorOperations::clear (lr[side], n);
-            for (int side = 0; side < 2; ++side) busPre.copyFrom (side, 0, lr[side], n);
             st.out.set (bp.out);
             st.cuePre.set (bp.cuePre);
             st.cuePost.set (bp.cuePost);
-            float pl = 0, pr = 0;
             // its cue reaches the cue bus delayed by what the slowest path into Main LR adds after it
             const int cueDelay = juce::jlimit (0, pdcCap, mainIn - outLat[b]);
+            // bus-to-bus sends (only ever to buses processed later); a send just turned off fades out first
+            int tgt[kNumBuses], tdel[kNumBuses], nt = 0;
+            bool sendsSteady = true;
+            for (int t = 0; t < kNumBuses; ++t)
+            {
+                auto& sm = st.sends[(size_t) t];
+                sm.set (bp.sendGain[(size_t) t]);
+                if (bp.sendGain[(size_t) t] > 0 || sm.cur > 1.0e-6f)
+                {
+                    tgt[nt] = t;
+                    tdel[nt++] = juce::jlimit (0, pdcCap, inLat[t] - outLat[b]);
+                    sendsSteady = sendsSteady && sm.settled();
+                }
+                else sm.cur = 0;
+            }
+            using FVO = juce::FloatVectorOperations;
+            auto absMax = [n] (const float* x) { const auto r = FVO::findMinAndMax (x, n); return juce::jmax (-r.getStart(), r.getEnd()); };
+            const bool steady = st.out.settled() && st.cuePre.settled() && st.cuePost.settled() && sendsSteady;
+            // an unused bus (nothing in, no plugins: most of the 48) is silence all the way through;
+            // its lines already hold only zeros, so it costs next to nothing and changes nothing
+            // (a bus with sends on to other buses takes the full path: its lines' tails feed them)
+            const bool silent = steady && nt == 0 && bp.inserts.empty() && absMax (lr[0]) == 0.0f && absMax (lr[1]) == 0.0f;
+            float* tmp[2] = { busTmp.getWritePointer (0), busTmp.getWritePointer (1) };
+            if (silent)
+            {
+                meters[(size_t) (kNumChannels + b)].raise (0, 0);
+                for (int side = 0; side < 2; ++side)
+                {
+                    FVO::clear (tmp[side], n);
+                    if (st.cuePdc[(size_t) side].processSilent (tmp[side], n, cueDelay)) FVO::add (side ? cueR : cueL, tmp[side], n);
+                    st.preLine[(size_t) side].writeSilent (n);
+                    st.postLine[(size_t) side].writeSilent (n);
+                }
+                if (bp.to != -1)
+                {
+                    const int target = bp.to == -2 ? mainIn : inLat[bp.to];
+                    const int od = juce::jlimit (0, pdcCap, target - outLat[b]);
+                    for (int side = 0; side < 2; ++side)
+                    {
+                        FVO::clear (tmp[side], n);
+                        float* dst = bp.to == -2 ? mainFromBuses.getWritePointer (side) : busFeed.getWritePointer (bp.to * 2 + side);
+                        if (st.outPdc[(size_t) side].processSilent (tmp[side], n, od)) FVO::add (dst, tmp[side], n);
+                    }
+                }
+                continue;
+            }
+            for (int side = 0; side < 2; ++side) busPre.copyFrom (side, 0, lr[side], n);
+            float pl = 0, pr = 0;
+            if (steady)
+            {
+                // nothing moving: whole-block gains
+                const float g = st.out.cur, cpre = st.cuePre.cur, cpost = st.cuePost.cur;
+                for (int side = 0; side < 2; ++side)
+                {
+                    float* q = tmp[side];
+                    if (cpre != 0) FVO::multiply (q, lr[side], cpre, n); else FVO::clear (q, n);
+                    FVO::multiply (lr[side], g, n);
+                    if (cpost != 0) FVO::addWithMultiply (q, lr[side], cpost, n);
+                    if (cpre != 0 || cpost != 0)
+                    {
+                        st.cuePdc[(size_t) side].process (q, n, cueDelay);
+                        FVO::add (side ? cueR : cueL, q, n);
+                    }
+                    else if (st.cuePdc[(size_t) side].processSilent (q, n, cueDelay))
+                        FVO::add (side ? cueR : cueL, q, n);
+                }
+                pl = absMax (lr[0]);
+                pr = absMax (lr[1]);
+            }
+            else
             for (int i = 0; i < n; ++i)
             {
                 const float cpre = st.cuePre.next (k);
@@ -769,41 +871,32 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
             }
             meters[(size_t) (kNumChannels + b)].raise (pl, pr);
 
-            // sends to other buses (only ever to buses processed later), lined up with the other
-            // paths into each target; a send that was just turned off fades out first
-            {
-                int tgt[kNumBuses], tdel[kNumBuses], nt = 0;
-                for (int t = 0; t < kNumBuses; ++t)
+            // the lines always run, so a send that is turned on starts from current audio
+            if (nt == 0)
+                for (int side = 0; side < 2; ++side)
                 {
-                    auto& sm = st.sends[(size_t) t];
-                    sm.set (bp.sendGain[(size_t) t]);
-                    if (bp.sendGain[(size_t) t] > 0 || sm.cur > 1.0e-6f)
-                    {
-                        tgt[nt] = t;
-                        tdel[nt++] = juce::jlimit (0, pdcCap, inLat[t] - outLat[b]);
-                    }
-                    else sm.cur = 0;
+                    st.preLine[(size_t) side].write (busPre.getReadPointer (side), n);
+                    st.postLine[(size_t) side].write (lr[side], n);
                 }
-                // the lines always run, so a send that is turned on starts from current audio
+            else
+            {
+                const float* pre[2] = { busPre.getReadPointer (0), busPre.getReadPointer (1) };
+                for (int i = 0; i < n; ++i)
                 {
-                    const float* pre[2] = { busPre.getReadPointer (0), busPre.getReadPointer (1) };
-                    for (int i = 0; i < n; ++i)
+                    for (int side = 0; side < 2; ++side)
                     {
-                        for (int side = 0; side < 2; ++side)
-                        {
-                            st.preLine[(size_t) side].push (pre[side][i]);
-                            st.postLine[(size_t) side].push (lr[side][i]);
-                        }
-                        for (int j = 0; j < nt; ++j)
-                        {
-                            const int t = tgt[j];
-                            const float g = st.sends[(size_t) t].next (k);
-                            auto& line = bp.sendPre[(size_t) t] ? st.preLine : st.postLine;
-                            for (int side = 0; side < 2; ++side)
-                                busFeed.getWritePointer (t * 2 + side)[i] += line[(size_t) side].at (tdel[j]) * g;
-                        }
-                        for (int side = 0; side < 2; ++side) { st.preLine[(size_t) side].advance(); st.postLine[(size_t) side].advance(); }
+                        st.preLine[(size_t) side].push (pre[side][i]);
+                        st.postLine[(size_t) side].push (lr[side][i]);
                     }
+                    for (int j = 0; j < nt; ++j)
+                    {
+                        const int t = tgt[j];
+                        const float g = st.sends[(size_t) t].next (k);
+                        auto& line = bp.sendPre[(size_t) t] ? st.preLine : st.postLine;
+                        for (int side = 0; side < 2; ++side)
+                            busFeed.getWritePointer (t * 2 + side)[i] += line[(size_t) side].at (tdel[j]) * g;
+                    }
+                    for (int side = 0; side < 2; ++side) { st.preLine[(size_t) side].advance(); st.postLine[(size_t) side].advance(); }
                 }
             }
 
@@ -816,9 +909,9 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                 {
                     float* dst = bp.to == -2 ? mainFromBuses.getWritePointer (side) : busFeed.getWritePointer (bp.to * 2 + side);
                     float* t = busPre.getWritePointer (side); // free again: its sends are done
-                    juce::FloatVectorOperations::copy (t, lr[side], n);
+                    FVO::copy (t, lr[side], n);
                     st.outPdc[(size_t) side].process (t, n, od);
-                    juce::FloatVectorOperations::add (dst, t, n);
+                    FVO::add (dst, t, n);
                 }
             }
           }
@@ -1034,6 +1127,26 @@ void Mixer::processBusStrip (int b) noexcept
     auto& st = bus[(size_t) b];
     const auto& bp = plan->buses[(size_t) b];
     float* lr[2] = { busBuf.getWritePointer (b * 2), busBuf.getWritePointer (b * 2 + 1) };
+    // nothing in and no plugins (an unused bus): silence through its delays, at next to no cost
+    if (bp.inserts.empty() && ! plan->isKey[(size_t) (kNumChannels + b)])
+    {
+        auto silentBlock = [n] (const float* x) { const auto r = juce::FloatVectorOperations::findMinAndMax (x, n); return r.getStart() == 0.0f && r.getEnd() == 0.0f; };
+        bool quiet = true;
+        for (int side = 0; side < 2 && quiet; ++side)
+            quiet = silentBlock (lr[side]) && silentBlock (busFeed.getReadPointer (b * 2 + side));
+        if (quiet)
+        {
+            const int d = (int) (bp.delayMs * 0.001 * sampleRate);
+            for (int side = 0; side < 2; ++side)
+            {
+                // lr is all zeros; a line still holding audio hands back its tail (then runs as usual)
+                const bool tail1 = st.chanPdc[(size_t) side].processSilent (lr[side], n, block.inLat[b] - block.maxLat);
+                if (tail1) st.delay[(size_t) side].process (lr[side], n, d);
+                else st.delay[(size_t) side].processSilent (lr[side], n, d);
+            }
+            return;
+        }
+    }
     // channel part delayed to line up with other buses feeding this one, then add those
     for (int side = 0; side < 2; ++side) st.chanPdc[(size_t) side].process (lr[side], n, block.inLat[b] - block.maxLat);
     for (int side = 0; side < 2; ++side)
@@ -1114,6 +1227,38 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
     const bool rec1 = rec != nullptr && c < (int) rec->channel.size() && rec->channel[(size_t) c] != nullptr;
     float inPkL = 0, inPkR = 0, gainPkL = 0, gainPkR = 0; // meter points ahead of the rack
     // Channels have no built-in processing: input gain/polarity and delay, then the plugin rack.
+    if (play || cp.source == ChannelPlan::Source::input)
+    {
+        // a block at a time (interface inputs and playback; the test sources run sample by sample)
+        const float* s0 = play ? pb[0] : (cp.inputChannel >= 0 && cp.inputChannel < ni ? inPtrs[cp.inputChannel] : nullptr);
+        const float* s1 = s0;
+        if (play) s1 = stereo ? pb[1] : pb[0];
+        else if (inR) s1 = cp.inputChannelR >= 0 && cp.inputChannelR < ni ? inPtrs[cp.inputChannelR] : nullptr;
+        auto absMax = [n] (const float* x) {
+            if (x == nullptr) return 0.0f;
+            const auto r = juce::FloatVectorOperations::findMinAndMax (x, n);
+            return juce::jmax (-r.getStart(), r.getEnd());
+        };
+        inPkL = absMax (s0);
+        inPkR = absMax (s1);
+        if (rec1)
+        {
+            if (s0) juce::FloatVectorOperations::copy (raw[0], s0, n); else juce::FloatVectorOperations::clear (raw[0], n);
+            if (s1) juce::FloatVectorOperations::copy (raw[1], s1, n); else juce::FloatVectorOperations::clear (raw[1], n);
+        }
+        // |x * g| peaks at |peak of x| * |g| (rounding keeps the order), so no second pass
+        gainPkL = inPkL * std::abs (cp.gain);
+        gainPkR = inPkR * std::abs (cp.gain);
+        for (int sd = 0; sd < nch; ++sd)
+        {
+            const float* x = sd ? s1 : s0;
+            if (x) juce::FloatVectorOperations::multiply (xs[sd], x, cp.gain, n);
+            else juce::FloatVectorOperations::clear (xs[sd], n);
+            if (tapIn[sd]) juce::FloatVectorOperations::copy (tapIn[sd], xs[sd], n); // INPUT tap: gain only
+            st.delay[(size_t) sd].process (xs[sd], n, delaySamples);
+        }
+    }
+    else
     for (int i = 0; i < n; ++i)
     {
         // the source before gain: what a recording captures, and what playback replaces

@@ -721,9 +721,12 @@ void testPluginHosting (const juce::String& pluginPath)
         const auto copy = dir.getChildFile (juce::File (pluginPath).getFileName());
         juce::File (pluginPath).copyDirectoryTo (copy);
         for (auto& f : copy.findChildFiles (juce::File::findFiles, true, "moduleinfo.json")) f.deleteFile();
+        pump (50); // anything already queued for the message thread runs first (not part of the scan)
         const auto t0 = juce::Time::getMillisecondCounter();
-        juce::uint32 longestGap = 0, last = t0, gapAt = 0;
         e.host().startScanIn (juce::FileSearchPath (dir.getFullPathName()), true);
+        // starting lists the plugin files and launches the helper; the loading happens over there
+        const auto startMs = juce::Time::getMillisecondCounter() - t0;
+        juce::uint32 longestGap = 0, last = juce::Time::getMillisecondCounter(), gapAt = 0;
         for (int i = 0; i < 1500 && e.host().isScanning(); ++i)
         {
             pump (20);
@@ -735,6 +738,7 @@ void testPluginHosting (const juce::String& pluginPath)
         setEnv ("MERGE_SCAN_TIMEOUT_MS", nullptr);
         const auto secs = (juce::Time::getMillisecondCounter() - t0) / 1000.0;
         check (! e.host().isScanning() && secs < 15, "scan finishes even when a plugin hangs while loading", juce::String (secs, 1) + " s");
+        check (startMs < 3000, "starting a scan is quick (lists files, launches the helper)", juce::String ((int) startMs) + " ms");
         check (longestGap < 1000, "the app stays responsive during the scan (plugins load in a helper process)",
                "longest pause " + juce::String ((int) longestGap) + " ms, " + juce::String ((int) gapAt) + " ms into the scan");
         check (e.host().getKnownList().getBlacklistedFiles().contains (copy.getFullPathName()), "the hanging plugin is skipped and listed");
@@ -1358,6 +1362,57 @@ void testDirectOuts()
            juce::String (pre[0], 4) + " / " + juce::String (post[0], 5));
 }
 
+/** The steady-block shortcuts (whole-block gains, silent buses skipped) must sound exactly like
+    the sample-by-sample path: a delayed bus plays out its tail, goes to exact silence, and comes
+    back the moment something is sent to it again; a fader move still ramps. */
+void testSteadyPaths()
+{
+    std::cout << "Steady-block shortcuts" << std::endl;
+    Mixer m;
+    m.prepare (kSr, kBlock, 0, 2);
+    auto plan = [] (bool on, float post) {
+        // a route's level is its send gain (the console folds the fader into it)
+        auto p = tonePlan (1, "[]", "[{\"bus\":\"bus1\",\"gain\":" + juce::String (post) + ",\"route\":true}]", 1.0f);
+        p["channels"][0].getDynamicObject()->setProperty ("main", 0); // only through bus 1
+        if (! on) p["channels"][0]["src"].getDynamicObject()->setProperty ("kind", "none");
+        auto* b1 = p["buses"][0].getDynamicObject();
+        b1->setProperty ("to", "main");
+        b1->setProperty ("delayMs", 20); // 960 samples
+        p.getDynamicObject()->setProperty ("outputs", juce::JSON::parse (R"([{"src":"main","side":0},{"src":"main","side":1}])"));
+        return p;
+    };
+    juce::AudioBuffer<float> out (2, kBlock);
+    std::vector<float> rec;
+    auto run = [&] (int blocks) { for (int i = 0; i < blocks; ++i) { m.process (nullptr, 0, out.getArrayOfWritePointers(), 2, kBlock); rec.insert (rec.end(), out.getReadPointer (0), out.getReadPointer (0) + kBlock); } };
+    m.setPlan (parsePlan (plan (true, 1.0f), kSr, nullptr, nullptr));
+    run (100);
+    const size_t cut = rec.size();
+    m.setPlan (parsePlan (plan (false, 1.0f), kSr, nullptr, nullptr)); // the channel stops dead
+    run (100); // long enough for every line to hold only zeros (the bus is then skipped)
+    auto peak = [&] (size_t a, size_t b) { float p = 0; for (size_t i = a; i < b && i < rec.size(); ++i) p = juce::jmax (p, std::abs (rec[i])); return p; };
+    const float before = peak (cut - 960, cut), tail = peak (cut + 100, cut + 900), after = peak (cut + 1200, rec.size());
+    check (before > 0.05f && std::abs (tail - before) < 0.01f && after == 0.0f,
+           "a delayed bus plays out its 20 ms tail after its input stops, then is exactly silent",
+           juce::String (before, 3) + " / " + juce::String (tail, 3) + " / " + juce::String (after, 6));
+    const size_t back = rec.size();
+    m.setPlan (parsePlan (plan (true, 1.0f), kSr, nullptr, nullptr)); // and comes back
+    run (40);
+    const float early = peak (back, back + 900), late = peak (back + 1100, rec.size());
+    check (early == 0.0f && std::abs (late - before) < 0.01f, "the silent bus wakes up on time: the delay is still exactly 20 ms",
+           juce::String (early, 6) + " / " + juce::String (late, 3));
+    // a fader move on a steady channel still ramps (no step) and lands on its value
+    m.setPlan (parsePlan (plan (true, 0.25f), kSr, nullptr, nullptr));
+    const size_t mv = rec.size();
+    run (60);
+    float worstStep = 0;
+    for (size_t i = mv + 1; i < rec.size(); ++i) worstStep = juce::jmax (worstStep, std::abs (rec[i] - rec[i - 1]));
+    float steadyStep = 0;
+    for (size_t i = back + 2000; i < back + 4000; ++i) steadyStep = juce::jmax (steadyStep, std::abs (rec[i] - rec[i - 1]));
+    const float end = peak (rec.size() - 2000, rec.size());
+    check (worstStep <= steadyStep * 1.05f && std::abs (end - 0.25f * before) < 0.002f, "a fader move ramps smoothly and settles at its level",
+           juce::String (worstStep, 4) + " vs " + juce::String (steadyStep, 4) + ", " + juce::String (end, 4));
+}
+
 /** Soak-test report: samples and events on disk, read back into stats and pass/fail checks. */
 void testSoakReport()
 {
@@ -1548,6 +1603,63 @@ void testWebSocketRoundTrip()
 }
 } // namespace
 
+/** `--bench`: Merge's own DSP cost per block (no plugins) for a broadcast-sized show: 40 live
+    channels with sends, 16 buses in use (of 48), 512-sample blocks at 48 kHz. Not a test. */
+juce::var benchPlan()
+{
+    juce::String chans;
+    for (int i = 0; i < 64; ++i)
+    {
+        const bool on = i < 40;
+        juce::String sends = "[]";
+        if (on) sends = "[{\"bus\":\"bus" + juce::String (1 + i % 4) + "\",\"gain\":0.5,\"tap\":\"pre\"},{\"bus\":\"bus" + juce::String (5 + i % 4)
+                        + "\",\"gain\":0.4,\"tap\":\"post\"},{\"bus\":\"bus" + juce::String (9 + i % 8) + "\",\"gain\":1,\"route\":true}]";
+        chans << (i ? "," : "") << "{\"src\":{\"kind\":\"" << (on ? "input" : "none") << "\",\"input\":" << (on ? i : -1) << "},"
+              << "\"gain\":0.5,\"delayMs\":0,\"inserts\":[],\"pan\":" << (-1.0 + i / 32.0) << ",\"post\":" << (on ? 0.7 : 0) << ",\"main\":1,\"sends\":" << sends << ",\"cue\":0}";
+    }
+    juce::String buses;
+    for (int b = 1; b <= kNumBuses; ++b)
+        buses << (b > 1 ? "," : "") << "{\"id\":\"bus" << b << "\",\"out\":" << (b <= 16 ? 0.8 : 0) << ",\"inserts\":[],\"to\":\"" << (b >= 9 && b <= 16 ? "main" : "") << "\"}";
+    return juce::JSON::parse ("{\"channels\":[" + chans + "],\"buses\":[" + buses + "],\"main\":{\"out\":1,\"inserts\":[]},"
+                              "\"monitor\":{\"source\":\"main\",\"gain\":1},"
+                              "\"outputs\":[{\"src\":\"main\",\"side\":0},{\"src\":\"main\",\"side\":1},{\"src\":\"monitor\",\"side\":0},{\"src\":\"monitor\",\"side\":1},"
+                              "{\"src\":\"bus1\",\"side\":0},{\"src\":\"bus1\",\"side\":1},{\"src\":\"bus2\",\"side\":0},{\"src\":\"bus2\",\"side\":1}]}");
+}
+
+int runBench (const juce::StringArray& args)
+{
+    constexpr int block = 512, blocks = 3000;
+    const double budgetUs = block / 48000.0 * 1e6;
+    for (int threads : { 1, 2, 6 })
+    {
+        if (args.contains ("--threads") && threads != args[args.indexOf ("--threads") + 1].getIntValue()) continue;
+        Mixer m;
+        m.setThreads (threads);
+        m.prepare (48000.0, block, 40, 8);
+        m.setPlan (parsePlan (benchPlan(), 48000.0, nullptr, nullptr));
+        juce::AudioBuffer<float> out (8, block), in (40, block);
+        juce::Random rng (1);
+        for (int c = 0; c < 40; ++c) for (int i = 0; i < block; ++i) in.setSample (c, i, (rng.nextFloat() - 0.5f) * 0.2f);
+        const float* const* ip = in.getArrayOfReadPointers();
+        for (int b = 0; b < 200; ++b) m.process (ip, 40, out.getArrayOfWritePointers(), 8, block);
+        std::vector<double> us;
+        us.reserve (blocks);
+        for (int b = 0; b < blocks; ++b)
+        {
+            const auto t0 = juce::Time::getHighResolutionTicks();
+            m.process (ip, 40, out.getArrayOfWritePointers(), 8, block);
+            us.push_back (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * 1e6);
+        }
+        std::sort (us.begin(), us.end());
+        double sum = 0;
+        for (auto v : us) sum += v;
+        const double avg = sum / blocks, p99 = us[(size_t) (blocks * 0.99)];
+        std::cout << threads << " thread(s): avg " << juce::String (avg, 1) << " us (" << juce::String (avg / budgetUs * 100, 2) << "% of a 512 block), p99 "
+                  << juce::String (p99, 1) << " us (" << juce::String (p99 / budgetUs * 100, 2) << "%)" << std::endl;
+    }
+    return 0;
+}
+
 int runSelfTest (const juce::StringArray& args)
 {
     const int pi = args.indexOf ("--plugin");
@@ -1578,6 +1690,7 @@ int runSelfTest (const juce::StringArray& args)
     testSoakReport();
     testMeterPoints();
     testDirectOuts();
+    testSteadyPaths();
     std::cout << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILURE(S)") << std::endl;
     return failures;
 }
