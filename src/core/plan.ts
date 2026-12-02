@@ -119,7 +119,7 @@ export function buildMixPlan(s: ConsoleState) {
         ...(ch.stereo ? { stereo: true } : {}),
         playback: ch.inputMode === 'playback',
         ...(ch.inputMode === 'playback' ? { clips: playbackClips(s, ch.id) } : {}),
-        gain: r(dbToGain(ch.gainDb + (ch.trimDb ?? 0)) * (ch.phaseInvert ? -1 : 1)),
+        gain: r(dbToGain(ch.gainDb) * (ch.phaseInvert ? -1 : 1)),
         delayMs: ch.delayMs,
         inserts: inserts(ch.inserts, s, { kind: 'channel', id: ch.id }, !!ch.rackBypass),
         pan: ch.pan,

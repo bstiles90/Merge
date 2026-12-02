@@ -95,3 +95,27 @@ describe('reset / clear a channel strip', () => {
   });
 });
 
+
+describe('line check moves the gain everywhere', () => {
+  it('sets the gain and shifts it by the same amount in every scene (differences between scenes kept)', async () => {
+    const { setGainEverywhere } = await import('./channels');
+    const s = defaultState();
+    const ch = (g: number) => s.channels.map((c) => (c.id === 'ch1' ? { ...c, gainDb: g } : c));
+    const base = { ...s, channels: ch(10) };
+    const scenes = [
+      { id: 'a', name: 'Worship', snapshot: { ...base, channels: ch(10) } },
+      { id: 'b', name: 'Sermon', snapshot: { ...base, channels: ch(13) } },
+    ] as any;
+    const next = setGainEverywhere({ channels: base.channels, scenes }, 'ch1', 16);
+    expect(next.channels.find((c) => c.id === 'ch1')!.gainDb).toBe(16);
+    expect(next.scenes.map((sc: any) => sc.snapshot.channels.find((c: any) => c.id === 'ch1').gainDb)).toEqual([16, 19]);
+    expect((next.scenes[0] as any).snapshot.channels.find((c: any) => c.id === 'ch2').gainDb).toBe((s.channels[1] as any).gainDb);
+  });
+  it('a beta show with a separate trim opens with it folded into the gain', () => {
+    const s = defaultState();
+    const text = serializeShow({ ...s, channels: s.channels.map((c) => (c.id === 'ch1' ? { ...c, gainDb: 4, trimDb: 3 } as any : c)) });
+    const ch1 = parseShow(text).channels[0] as any;
+    expect(ch1.gainDb).toBe(7);
+    expect(ch1.trimDb).toBeUndefined();
+  });
+});

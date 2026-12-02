@@ -2,7 +2,7 @@
 // line check, with no operator. Sources are checked one at a time; each channel sets itself.
 
 import { visibleChannels } from '../core/channels';
-import { CLIP_DB, MAX_TRIM_DB, NEEDED_WINDOWS } from '../core/lineCheck';
+import { CLIP_DB, LOW_PREAMP_GAIN_DB, NEEDED_WINDOWS } from '../core/lineCheck';
 import { useConsole } from '../core/store';
 import { lineCheckStatus, recheckChannel, saveLearnedTargets, startLineCheck, stopLineCheck, useLineCheck } from '../native/lineCheckRun';
 import { useNative } from '../native/bridge';
@@ -25,8 +25,8 @@ export function LineCheckPanel() {
         <UnusedToggle />
       </div>
       <p className="hint">
-        Sets each channel's trim so its source reaches its plugins at the level they were built for, whatever the preamps were set to this week.
-        Check sources <b>one at a time</b>: each channel listens for about 8 seconds of its source, sets its trim and is done. Scenes never recall the trim.
+        Sets each channel's gain so its source reaches its plugins at the level they were built for, whatever the preamps were set to this week.
+        Check sources <b>one at a time</b>: each channel listens for about 8 seconds of its source, sets its gain and is done. The gain moves by the same amount in every scene, so no recall brings back last week's.
         A scene can start line check when it's recalled (Scenes › Notes).
       </p>
       <div className="row wrap lc-actions">
@@ -57,7 +57,7 @@ export function LineCheckPanel() {
       </div>
       <table className="list lc-table">
         <thead>
-          <tr><th>Ch</th><th>Target</th><th>Gain</th><th>Trim</th><th>Status</th><th /></tr>
+          <tr><th>Ch</th><th>Target</th><th>Gain</th><th>Status</th><th /></tr>
         </thead>
         <tbody>
           {chans.map((c) => {
@@ -70,10 +70,6 @@ export function LineCheckPanel() {
                     onChange={(e) => s.updateChannel(c.id, { lineCheckTargetDb: e.target.value === '' ? undefined : Number(e.target.value) })} />
                 </td>
                 <td className="num">{fmt(c.gainDb)}</td>
-                <td className="num">
-                  {fmt(c.trimDb)}
-                  {!!c.trimDb && <button className="lc-x" title="Clear the trim" onClick={() => s.updateChannel(c.id, { trimDb: 0 })}>✕</button>}
-                </td>
                 <td className="lc-status"><StatusText st={st} mode={lcs.mode} target={c.lineCheckTargetDb} /></td>
                 <td>{lcs.mode === 'check' && st?.status === 'done' && <button className="lc-again" onClick={() => recheckChannel(c.id)}>Check again</button>}</td>
               </tr>
@@ -96,9 +92,9 @@ function StatusText({ st, mode, target }: { st: ReturnType<typeof lineCheckStatu
   if (st.status === 'listening') return <Progress n={st.windows} label="Listening" />;
   return (
     <span className={st.hot || st.quiet ? 'lc-warn' : 'lc-ok'}>
-      ✓ Set {fmt(st.trimDb)} dB
+      ✓ Gain set to {fmt(st.gainDb)} dB
       {st.hot && ` · clipping at the preamp (peaks over ${CLIP_DB} dBFS): turn it down there and check again`}
-      {st.quiet && ` · too quiet: turn the preamp up (trim capped at +${MAX_TRIM_DB} dB) and check again`}
+      {st.quiet && ` · the preamp is low (over +${LOW_PREAMP_GAIN_DB} dB of gain brings its noise up): turn it up and check again`}
     </span>
   );
 }

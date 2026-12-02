@@ -281,7 +281,6 @@ export function Inspector({ ch, closable = true }: { ch: Channel; closable?: boo
               <SourceSelect ch={ch} />
             </div>
             <div className="ins-row ins-knobs">
-              {!!ch.trimDb && <span className="ins-trim" title="Line-check trim (Setup › Line check), added to the gain; scenes don't recall it">TRIM {ch.trimDb > 0 ? '+' : ''}{ch.trimDb.toFixed(1)}</span>}
               <Knob size={42} label="Gain" value={ch.gainDb} min={-24} max={48} centre={0} defaultValue={0} color={gainColor(ch.gainDb)} format={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`} onChange={(gainDb) => up({ gainDb: Math.abs(gainDb) < 0.3 ? 0 : gainDb })} />
               <Knob size={42} label={ch.stereo ? 'Balance' : 'Pan'} value={ch.pan} min={-1} max={1} defaultValue={0} parse={parsePan} format={panText} onChange={(pan) => up({ pan: Math.abs(pan) < 0.02 ? 0 : pan })} />
               <div className="ins-col">

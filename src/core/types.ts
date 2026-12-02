@@ -95,10 +95,6 @@ export interface Channel {
    *  gain before the plugins ('input'), after the plugins before the fader ('pre', the default),
    *  or after the fader and mute ('post') */
   directTap?: DirectTap;
-  /** line-check trim (dB): set by line check so the source reaches its plugins at the level they
-   *  were built for, whatever the preamp was set to this week. Added to the input gain; scenes
-   *  never recall it */
-  trimDb?: number;
   /** line check: the level this channel should reach going into its plugins (the 90th percentile
    *  of 400 ms RMS while it plays, after gain, dBFS), learned from an approved check or service */
   lineCheckTargetDb?: number;

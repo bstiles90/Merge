@@ -139,7 +139,10 @@ export function parseShow(text: string): ConsoleState {
   const savedChannels: any[] = Array.isArray(show.channels) ? show.channels : [];
   const channels = d.channels.map((def) => {
     const c = savedChannels.find((x) => x?.id === def.id);
-    return c ? { ...def, ...c, routes: c.routes ?? [] } : def;
+    if (!c) return def;
+    // a show saved by the beta that had a separate line-check trim: it's part of the gain now
+    const { trimDb, ...rest } = c;
+    return { ...def, ...rest, routes: c.routes ?? [], ...(typeof trimDb === 'number' && trimDb ? { gainDb: (Number(c.gainDb) || 0) + trimDb } : {}) };
   });
   // always 16 DCAs: older shows (8) get the rest
   const savedDcas: any[] = Array.isArray(show.dcas) ? show.dcas : [];

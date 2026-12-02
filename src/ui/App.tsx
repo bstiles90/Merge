@@ -307,7 +307,7 @@ function LineCheckChip() {
   const total = useConsole((s) => s.channels.filter((c) => c.lineCheckTargetDb !== undefined).length);
   if (!lc.mode) return null;
   return (
-    <div className="load-chip lc-chip" title={lc.mode === 'check' ? 'Line check: each channel sets its trim as its source is checked (Setup › Line check)' : 'Learning line-check targets (Setup › Line check)'}>
+    <div className="load-chip lc-chip" title={lc.mode === 'check' ? 'Line check: each channel sets its gain as its source is checked (Setup › Line check)' : 'Learning line-check targets (Setup › Line check)'}>
       <span className="load-text">{lc.mode === 'check' ? `LINE CHECK ${lc.doneCount}/${total}` : 'LEARNING TARGETS'}</span>
     </div>
   );

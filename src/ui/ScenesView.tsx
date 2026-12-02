@@ -119,7 +119,7 @@ function ScenesTab() {
                 </label>
               </div>
               <textarea value={selected.notes ?? ''} placeholder="What happens at this scene (shown on standby)" onChange={(e) => setScene(selected.id, { notes: e.target.value || undefined })} />
-              <label className="row scene-lc" title="Recalling this scene starts line check (Setup › Line check): each channel sets its trim as its source is checked. Recalling another scene stops it.">
+              <label className="row scene-lc" title="Recalling this scene starts line check (Setup › Line check): each channel sets its gain as its source is checked. Recalling another scene stops it.">
                 <input type="checkbox" checked={!!selected.lineCheck} onChange={(e) => setScene(selected.id, { lineCheck: e.target.checked || undefined })} />
                 Starts line check
               </label>
