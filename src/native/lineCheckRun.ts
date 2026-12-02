@@ -23,7 +23,12 @@ let lastAt = 0;
 let lastTick = 0;
 let lastProgress = 0;
 
-const info = (c: Channel): LcChannelInfo => ({ id: c.id, gainDb: c.gainDb, targetDb: c.lineCheckTargetDb });
+/** the other side of a stereo-linked pair (the pair gets one gain) */
+const partnerOf = (id: string) => {
+  const l = useConsole.getState().stereoLinks.find((x) => x.left === id || x.right === id);
+  return l ? (l.left === id ? l.right : l.left) : undefined;
+};
+const info = (c: Channel): LcChannelInfo => ({ id: c.id, gainDb: c.gainDb, targetDb: c.lineCheckTargetDb, linkedWith: partnerOf(c.id) });
 
 function onFrame(levels: [number, number][]) {
   if (!lc) return;
@@ -82,6 +87,8 @@ export const lineCheckStatus = (c: Channel): LcChannelState | undefined => lc?.s
 /** Check one channel again: forget what was heard (its gain stays until the new result). */
 export function recheckChannel(id: string) {
   lc?.reset(id);
+  const partner = partnerOf(id); // a linked pair is checked again together
+  if (partner) lc?.reset(partner);
   useLineCheck.setState((x) => ({ tick: x.tick + 1 }));
 }
 

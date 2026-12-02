@@ -125,4 +125,36 @@ describe('line check', () => {
     expect(BAND_WINDOWS * 0.4).toBe(20);
     expect(NEEDED_WINDOWS * 0.4).toBe(8);
   });
+
+  it('a stereo-linked pair (Keys L / Keys R) gets one gain: the smaller one, so neither side goes over', () => {
+    const lc = new LineCheck('check', { style: 'band' });
+    const c: LcChannelInfo[] = [
+      { id: 'ch7', gainDb: 0, targetDb: -12, linkedWith: 'ch8' },
+      { id: 'ch8', gainDb: 0, linkedWith: 'ch7' }, // no target of its own: takes its partner's
+    ];
+    // the right side of the patch is 3 dB quieter
+    const done = feed(lc, 23, { ch7: -20, ch8: -23 }, c);
+    expect(done.map((d) => d.id).sort()).toEqual(['ch7', 'ch8']);
+    expect(done[0].gainDb).toBe(done[1].gainDb);
+    expect(done[0].gainDb).toBeCloseTo(8, 0);
+  });
+
+  it('a pair with only one side playing (a mono patch) is set from that side, after twice as long', () => {
+    const lc = new LineCheck('check', { style: 'band' });
+    const c: LcChannelInfo[] = [{ id: 'ch7', gainDb: 0, targetDb: -12, linkedWith: 'ch8' }, { id: 'ch8', gainDb: 0, targetDb: -12, linkedWith: 'ch7' }];
+    expect(feed(lc, 23, { ch7: -20, ch8: -90 }, c)).toEqual([]);
+    const done = feed(lc, 23, { ch7: -20, ch8: -90 }, c);
+    expect(done.map((d) => [d.id, Math.round(d.gainDb)])).toEqual([['ch7', 8], ['ch8', 8]]);
+  });
+
+  it('one at a time: both sides of a pair playing count as one source', () => {
+    const lc = new LineCheck('check');
+    const c: LcChannelInfo[] = [
+      { id: 'ch7', gainDb: 0, targetDb: -12, linkedWith: 'ch8' }, { id: 'ch8', gainDb: 0, targetDb: -12, linkedWith: 'ch7' },
+      { id: 'ch1', gainDb: 0, targetDb: -10 },
+    ];
+    const done = feed(lc, 10, { ch7: -20, ch8: -21, ch1: -60 }, c);
+    expect(done.map((d) => d.id).sort()).toEqual(['ch7', 'ch8']);
+    expect(done[0].gainDb).toBe(done[1].gainDb);
+  });
 });

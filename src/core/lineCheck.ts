@@ -74,6 +74,8 @@ export interface LcChannelInfo {
   /** where its loud parts should peak going into its plugins (dBFS after gain, as the meters
    *  show); missing = can't be checked */
   targetDb?: number;
+  /** the other side of a stereo-linked pair (Keys L / Keys R): the pair gets one gain */
+  linkedWith?: string;
 }
 
 export type LcStatus = 'noTarget' | 'waiting' | 'listening' | 'done';
@@ -150,49 +152,93 @@ export class LineCheck {
     p.floor = Math.min(isFinite(p.floor) ? p.floor + 0.05 : db, db);
   }
 
-  /** set the gain from what was heard: loud parts (quantile q of its peaks) on the target, and
-   *  the loudest peak never over the ceiling */
-  private finish(c: LcChannelInfo, p: Per, q: number): LcDone {
-    const levelDb = p.hist.quantile(q);
-    const want = c.targetDb! - levelDb;
-    const ceiling = PEAK_CEILING_DB - p.peak;
+  /** Channels in units: a stereo-linked pair is one unit (one gain for both sides, checked as one
+   *  source); any other channel is a unit of its own. A side without a target uses its partner's. */
+  private units(channels: LcChannelInfo[]): LcChannelInfo[][] {
+    const byId = new Map(channels.map((c) => [c.id, c] as const));
+    const seen = new Set<string>();
+    const out: LcChannelInfo[][] = [];
+    for (const c of channels) {
+      if (seen.has(c.id)) continue;
+      const partner = c.linkedWith ? byId.get(c.linkedWith) : undefined;
+      const members = partner && !seen.has(partner.id) ? [c, partner] : [c];
+      for (const m of members) seen.add(m.id);
+      const target = members.find((m) => m.targetDb !== undefined)?.targetDb;
+      if (target === undefined) continue; // nothing to aim at
+      out.push(members.map((m) => (m.targetDb === undefined ? { ...m, targetDb: target } : m)));
+    }
+    return out;
+  }
+
+  /** a unit is ready when every side has heard enough, or one side has heard twice that (the other
+   *  side silent: a mono patch on a stereo pair) */
+  private ready(unit: LcChannelInfo[], needed: number): boolean {
+    const n = unit.map((m) => this.per.get(m.id)?.hist.count ?? 0);
+    return n.every((x) => x >= needed) || n.some((x) => x >= 2 * needed);
+  }
+
+  /** set the unit's gain from what was heard: each side's loud parts (quantile q of its peaks) on
+   *  its target and its loudest peak under the ceiling; a pair takes the smaller gain, so neither
+   *  side goes over. Every side gets the same gain. */
+  private finish(unit: LcChannelInfo[], q: number, needed: number): LcDone[] {
+    const heard = unit.filter((m) => (this.per.get(m.id)?.hist.count ?? 0) >= needed / 2);
+    const use = heard.length ? heard : unit.filter((m) => (this.per.get(m.id)?.hist.count ?? 0) > 0);
+    let want = Infinity, ceiling = Infinity, peak = -Infinity;
+    const levels = new Map<string, number>();
+    for (const m of use) {
+      const p = this.state(m.id);
+      const level = p.hist.quantile(q);
+      levels.set(m.id, level);
+      want = Math.min(want, m.targetDb! - level);
+      ceiling = Math.min(ceiling, PEAK_CEILING_DB - p.peak);
+      peak = Math.max(peak, p.peak);
+    }
     const limited = want > ceiling + 0.05;
     const quiet = want > LOW_PREAMP_GAIN_DB;
     const gainDb = Math.round(Math.max(GAIN_MIN_DB, Math.min(GAIN_MAX_DB, want, ceiling)) * 10) / 10;
-    const hot = p.peak >= CLIP_DB;
-    p.done = { levelDb, gainDb, hot, quiet, limited };
-    return { id: c.id, gainDb, levelDb, hot, quiet, limited };
+    const hot = peak >= CLIP_DB;
+    return unit.map((m) => {
+      const levelDb = levels.get(m.id) ?? -Infinity;
+      this.state(m.id).done = { levelDb, gainDb, hot, quiet, limited };
+      return { id: m.id, gainDb, levelDb, hot, quiet, limited };
+    });
+  }
+
+  private hear(id: string, w: { pk: number }) {
+    const p = this.state(id);
+    p.hist.add(w.pk);
+    p.peak = Math.max(p.peak, w.pk);
   }
 
   private bandWindow(win: Map<string, { db: number; pk: number }>, channels: LcChannelInfo[]): LcDone[] {
     const out: LcDone[] = [];
-    for (const c of channels) {
-      if (c.targetDb === undefined) continue;
-      const w = win.get(c.id);
-      if (!w || !(w.db > CHECK_SIGNAL_DB)) continue;
-      const p = this.state(c.id);
-      if (p.done) continue;
-      p.hist.add(w.pk);
-      p.peak = Math.max(p.peak, w.pk);
-      if (p.hist.count >= BAND_WINDOWS) out.push(this.finish(c, p, 0.95));
+    for (const unit of this.units(channels)) {
+      if (unit.some((m) => this.per.get(m.id)?.done)) continue;
+      for (const m of unit) {
+        const w = win.get(m.id);
+        if (w && w.db > CHECK_SIGNAL_DB) this.hear(m.id, w);
+      }
+      if (this.ready(unit, BAND_WINDOWS)) out.push(...this.finish(unit, 0.95, BAND_WINDOWS));
     }
     return out;
   }
 
   private checkWindow(win: Map<string, { db: number; pk: number }>, channels: LcChannelInfo[]): LcDone[] {
-    // each channel's lead over its own expected level: the one being checked is far ahead
-    const scored = channels
-      .filter((c) => c.targetDb !== undefined && (win.get(c.id)?.db ?? -Infinity) > CHECK_SIGNAL_DB)
-      .map((c) => ({ c, w: win.get(c.id)!, score: win.get(c.id)!.pk - (c.targetDb! - c.gainDb) }))
+    // each unit's lead over its own expected level (a pair: its louder side): the one being
+    // checked is far ahead of the rest
+    const scored = this.units(channels)
+      .map((unit) => {
+        const live = unit.filter((m) => (win.get(m.id)?.db ?? -Infinity) > CHECK_SIGNAL_DB);
+        const score = Math.max(-Infinity, ...live.map((m) => win.get(m.id)!.pk - (m.targetDb! - m.gainDb)));
+        return { unit, live, score };
+      })
+      .filter((x) => x.live.length)
       .sort((a, b) => b.score - a.score);
     if (!scored.length) return [];
     const [best, second] = scored;
-    const p = this.state(best.c.id);
-    if (p.done || (second && best.score - second.score < MARGIN_DB)) return [];
-    p.hist.add(best.w.pk);
-    p.peak = Math.max(p.peak, best.w.pk);
-    if (p.hist.count < NEEDED_WINDOWS) return [];
-    return [this.finish(best.c, p, 0.9)];
+    if (best.unit.some((m) => this.per.get(m.id)?.done) || (second && best.score - second.score < MARGIN_DB)) return [];
+    for (const m of best.live) this.hear(m.id, win.get(m.id)!);
+    return this.ready(best.unit, NEEDED_WINDOWS) ? this.finish(best.unit, 0.9, NEEDED_WINDOWS) : [];
   }
 
   private learnWindow(win: Map<string, { db: number; pk: number }>, channels: LcChannelInfo[]) {
