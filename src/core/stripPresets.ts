@@ -16,6 +16,8 @@ export interface StripPreset {
   delayMs: number;
   pan: number;
   stereo?: boolean;
+  /** the line-check target that goes with these plugins */
+  lineCheckTargetDb?: number;
 }
 
 export function makePreset(ch: Channel, name: string): StripPreset {
@@ -29,6 +31,7 @@ export function makePreset(ch: Channel, name: string): StripPreset {
     delayMs: ch.delayMs,
     pan: ch.pan,
     ...(ch.stereo ? { stereo: true } : {}),
+    ...(ch.lineCheckTargetDb !== undefined ? { lineCheckTargetDb: ch.lineCheckTargetDb } : {}),
   };
 }
 
@@ -41,6 +44,7 @@ export function applyPreset(ch: Channel, p: StripPreset): Partial<Channel> {
     delayMs: p.delayMs,
     pan: p.pan,
     ...(p.stereo !== undefined && !!p.stereo !== !!ch.stereo ? { stereo: p.stereo } : {}),
+    ...(p.lineCheckTargetDb !== undefined ? { lineCheckTargetDb: p.lineCheckTargetDb } : {}),
   };
 }
 

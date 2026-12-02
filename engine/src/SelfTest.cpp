@@ -1451,6 +1451,12 @@ void testMeterPoints()
     check (std::abs (read[1] - 0.5f * read[0]) < 1e-3f && std::abs (read[2] - read[1]) < 1e-3f && std::abs (read[3] - 0.25f * read[2]) < 1e-3f,
            "channel meters read before gain, after gain, after plugins, after the fader",
            juce::String (read[0], 3) + " / " + juce::String (read[1], 3) + " / " + juce::String (read[2], 3) + " / " + juce::String (read[3], 3));
+    // line check reads each source before its gain (the tone is -18 dBFS: peak 0.125, rms 0.0884)
+    m.takeInputStat (0);
+    render (m, 10, 10);
+    const auto [ipk, irms] = m.takeInputStat (0);
+    check (std::abs (ipk - 0.125f) < 0.002f && std::abs (irms - 0.0884f) < 0.002f, "line check reads each source before its gain (peak and rms, whatever the gain)",
+           juce::String (ipk, 4) + " / " + juce::String (irms, 4));
 }
 
 /** Direct outs: an interface output taken straight from a channel, after gain / plugins / fader. */

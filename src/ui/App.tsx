@@ -24,6 +24,7 @@ import { IntelligenceView } from './IntelligenceView';
 import { toggleNative } from './NativePanel';
 import { Splash } from './Splash';
 import { describeThroughput, throughLatency } from '../core/latency';
+import { useLineCheck } from '../native/lineCheckRun';
 import { chipState, perfBadReason, perfHoldMs } from './perfChip';
 
 type Tab = 'mix' | 'timeline' | 'scenes' | 'setup' | 'io' | 'intel';
@@ -300,6 +301,18 @@ function VirtualSoundcheckChip() {
   );
 }
 
+/** While line check runs: how many channels are set. */
+function LineCheckChip() {
+  const lc = useLineCheck();
+  const total = useConsole((s) => s.channels.filter((c) => c.lineCheckTargetDb !== undefined).length);
+  if (!lc.mode) return null;
+  return (
+    <div className="load-chip lc-chip" title={lc.mode === 'check' ? 'Line check: each channel sets its trim as its source is checked (Setup › Line check)' : 'Learning line-check targets (Setup › Line check)'}>
+      <span className="load-text">{lc.mode === 'check' ? `LINE CHECK ${lc.doneCount}/${total}` : 'LEARNING TARGETS'}</span>
+    </div>
+  );
+}
+
 /** While a show's plugins load (one at a time): how far along, and which one. */
 function PluginLoadChip() {
   const load = useNative((n) => n.pluginLoad);
@@ -448,6 +461,7 @@ export function App() {
           <WorkspaceSwitcher current={workspace} onChoose={chooseWorkspace} />
           {/* plugin loading: in the left group's spare room, so it never pushes the right-hand menus */}
           <PluginLoadChip />
+          <LineCheckChip />
         </div>
         <nav className="tabs" aria-label="View">
           {ws.tabs.map((id) => [id, TABS.find((t) => t[0] === id)![1]] as const).map(([id, label]) => (

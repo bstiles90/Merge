@@ -217,7 +217,7 @@ class ChannelStrip {
     this.syncSource(ch);
     setP(this.live.gain, ch.inputMode === 'live' ? 1 : 0, ctx);
     setP(this.pb.gain, ch.inputMode === 'playback' ? 1 : 0, ctx);
-    setP(this.inGain.gain, dbToGain(ch.gainDb) * (ch.phaseInvert ? -1 : 1), ctx);
+    setP(this.inGain.gain, dbToGain(ch.gainDb + (ch.trimDb ?? 0)) * (ch.phaseInvert ? -1 : 1), ctx);
     setP(this.delay.delayTime, ch.delayMs / 1000, ctx);
     setP(this.panner.pan, ch.pan, ctx);
     this.inserts.sync(ch.inserts);

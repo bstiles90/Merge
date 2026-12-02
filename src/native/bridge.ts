@@ -168,6 +168,12 @@ let unsubscribe: (() => void) | null = null;
 let lastPlanJson = '';
 let planTimer: ReturnType<typeof setTimeout> | null = null;
 let meters = new Map<string, MeterReading>();
+/** Each channel's source before gain, [peak, rms] (linear), with every meter frame (line check). */
+const inputListeners = new Set<(levels: [number, number][]) => void>();
+export function onInputLevels(fn: (levels: [number, number][]) => void): () => void {
+  inputListeners.add(fn);
+  return () => inputListeners.delete(fn);
+}
 let loudness: LoudnessReading = { momentary: -Infinity, shortTerm: -Infinity, integrated: -Infinity, peak: [0, 0] };
 
 export const isNativeConnected = () => useNative.getState().status === 'connected';
@@ -459,6 +465,7 @@ function onMessage(m: any) {
       useNative.setState({ scanning: false, scan: undefined, scanResult: `Scan finished: ${m.count} plugin${m.count === 1 ? '' : 's'} found${m.skipped ? `, ${m.skipped} skipped` : ''}` });
       break;
     case 'meters': {
+      if (m.in) for (const fn of inputListeners) fn(m.in as [number, number][]);
       const next = new Map<string, MeterReading>();
       (m.ch as [number, number, number?][]).forEach(([peak, gr, r], i) => next.set(`ch${i + 1}`, { peak, gr, peakR: r ?? peak }));
       (m.bus as [number, number][]).forEach(([l, r], i) => next.set(`bus${i + 1}`, { peak: l, peakR: r }));

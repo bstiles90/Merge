@@ -1,0 +1,111 @@
+// Setup › Line check: set every channel's gain to the level its plugins were built for, during the
+// line check, with no operator. Sources are checked one at a time; each channel sets itself.
+
+import { visibleChannels } from '../core/channels';
+import { CLIP_DB, MAX_TRIM_DB, NEEDED_WINDOWS } from '../core/lineCheck';
+import { useConsole } from '../core/store';
+import { lineCheckStatus, recheckChannel, saveLearnedTargets, startLineCheck, stopLineCheck, useLineCheck } from '../native/lineCheckRun';
+import { useNative } from '../native/bridge';
+import { UnusedToggle } from './UnusedToggle';
+import { useState } from 'react';
+
+const fmt = (db: number | undefined) => (db === undefined || !isFinite(db) ? '—' : `${db > 0 ? '+' : ''}${db.toFixed(1)}`);
+
+export function LineCheckPanel() {
+  const s = useConsole();
+  const lcs = useLineCheck();
+  const connected = useNative((n) => n.status === 'connected');
+  const [saved, setSaved] = useState<number | null>(null);
+  const chans = visibleChannels(s);
+  const withTarget = s.channels.filter((c) => c.lineCheckTargetDb !== undefined).length;
+  return (
+    <div className="panel line-check">
+      <div className="panel-title row between">
+        <span>Line check</span>
+        <UnusedToggle />
+      </div>
+      <p className="hint">
+        Sets each channel's trim so its source reaches its plugins at the level they were built for, whatever the preamps were set to this week.
+        Check sources <b>one at a time</b>: each channel listens for about 8 seconds of its source, sets its trim and is done. Scenes never recall the trim.
+        A scene can start line check when it's recalled (Scenes › Notes).
+      </p>
+      <div className="row wrap lc-actions">
+        {lcs.mode === null && (
+          <>
+            <button className="primary" disabled={!connected || !withTarget} onClick={() => { setSaved(null); startLineCheck('check'); }} title={withTarget ? 'Start listening: check sources one at a time' : 'Learn targets first'}>
+              Start line check
+            </button>
+            <button disabled={!connected} onClick={() => { setSaved(null); startLineCheck('learn'); }} title="Learn each channel's target from a check or service that was gained right (play the recording or check live)">
+              Learn targets…
+            </button>
+            {saved !== null && <span className="hint">{saved} target{saved === 1 ? '' : 's'} saved</span>}
+          </>
+        )}
+        {lcs.mode === 'check' && (
+          <>
+            <span className="lc-live">● Checking: play each source on its own{lcs.byScene ? ' (started by a scene)' : ''}</span>
+            <button onClick={stopLineCheck}>Stop</button>
+          </>
+        )}
+        {lcs.mode === 'learn' && (
+          <>
+            <span className="lc-live">● Learning: play the approved recording or check (gains as they should be)</span>
+            <button className="primary" onClick={() => { setSaved(saveLearnedTargets()); stopLineCheck(); }}>Save targets</button>
+            <button onClick={stopLineCheck}>Cancel</button>
+          </>
+        )}
+      </div>
+      <table className="list lc-table">
+        <thead>
+          <tr><th>Ch</th><th>Target</th><th>Gain</th><th>Trim</th><th>Status</th><th /></tr>
+        </thead>
+        <tbody>
+          {chans.map((c) => {
+            const st = lcs.mode ? lineCheckStatus(c) : undefined;
+            return (
+              <tr key={c.id}>
+                <td className="lc-name"><span className="dot" style={{ background: c.color }} /> {c.id.slice(2)} {c.name}</td>
+                <td>
+                  <input className="lc-target" type="number" step={0.5} value={c.lineCheckTargetDb ?? ''} placeholder="—" title="The level going into its plugins (dBFS, loud parts, after gain)"
+                    onChange={(e) => s.updateChannel(c.id, { lineCheckTargetDb: e.target.value === '' ? undefined : Number(e.target.value) })} />
+                </td>
+                <td className="num">{fmt(c.gainDb)}</td>
+                <td className="num">
+                  {fmt(c.trimDb)}
+                  {!!c.trimDb && <button className="lc-x" title="Clear the trim" onClick={() => s.updateChannel(c.id, { trimDb: 0 })}>✕</button>}
+                </td>
+                <td className="lc-status"><StatusText st={st} mode={lcs.mode} target={c.lineCheckTargetDb} /></td>
+                <td>{lcs.mode === 'check' && st?.status === 'done' && <button className="lc-again" onClick={() => recheckChannel(c.id)}>Check again</button>}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function StatusText({ st, mode, target }: { st: ReturnType<typeof lineCheckStatus>; mode: 'check' | 'learn' | null; target?: number }) {
+  if (!mode || !st) return <span className="hint">{target === undefined ? 'No target yet' : 'Ready'}</span>;
+  if (mode === 'learn') {
+    if (st.status === 'done') return <span>Learned {fmt(st.learnedDb)} dBFS</span>;
+    return <Progress n={st.windows} label={st.windows ? 'Listening' : 'Not heard yet'} />;
+  }
+  if (st.status === 'noTarget') return <span className="hint">No target (learn one)</span>;
+  if (st.status === 'waiting') return <span className="hint">Waiting for it</span>;
+  if (st.status === 'listening') return <Progress n={st.windows} label="Listening" />;
+  return (
+    <span className={st.hot || st.quiet ? 'lc-warn' : 'lc-ok'}>
+      ✓ Set {fmt(st.trimDb)} dB
+      {st.hot && ` · clipping at the preamp (peaks over ${CLIP_DB} dBFS): turn it down there and check again`}
+      {st.quiet && ` · too quiet: turn the preamp up (trim capped at +${MAX_TRIM_DB} dB) and check again`}
+    </span>
+  );
+}
+
+const Progress = ({ n, label }: { n: number; label: string }) => (
+  <span className="lc-progress" title={`${Math.round((n * 0.4) * 10) / 10} s of ${NEEDED_WINDOWS * 0.4} s heard`}>
+    <span className="lc-bar"><span style={{ width: `${Math.min(100, (100 * n) / NEEDED_WINDOWS)}%` }} /></span>
+    {label}
+  </span>
+);

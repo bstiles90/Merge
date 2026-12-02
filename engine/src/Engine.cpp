@@ -1436,9 +1436,12 @@ void Engine::timerCallback()
         }
     }
     if (ws.numClients() == 0 && ! extraSink) return;
-    juce::Array<juce::var> chans, buses;
+    juce::Array<juce::var> chans, buses, inputs;
     for (int c = 0; c < kNumChannels; ++c)
     {
+        // the source before gain, [peak, rms] (linear): line check sets each gain from these
+        const auto [ipk, irms] = mix.takeInputStat (c);
+        inputs.add (arr ({ round3 (ipk), juce::var (std::round ((double) irms * 1.0e5) / 1.0e5) }));
         auto& m = mix.meters[(size_t) c];
         // [left / mono, gain reduction, right] (right differs only on stereo channels)
         chans.add (arr ({ round3 (m.l.exchange (0)), round3 (m.gr.load()), round3 (m.r.exchange (0)) }));
@@ -1453,6 +1456,7 @@ void Engine::timerCallback()
     auto lufs = [] (float v) { return std::isfinite (v) ? juce::var (std::round ((double) v * 10.0) / 10.0) : juce::var(); };
     send (obj ({ { "type", "meters" },
                  { "ch", chans },
+                 { "in", inputs },
                  { "bus", buses },
                  { "main", arr ({ round3 (mm.l.exchange (0)), round3 (mm.r.exchange (0)) }) },
                  { "mon", arr ({ round3 (mon.l.exchange (0)), round3 (mon.r.exchange (0)) }) },

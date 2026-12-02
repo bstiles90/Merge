@@ -1099,6 +1099,23 @@ bool Mixer::keyFor (const InsertRef& r, int dst, int dstLat, const float* (&ptr)
     return true;
 }
 
+/** Add a block of a channel's pre-gain source to its input stats (one writer per channel). */
+static void addInputStat (Mixer::InputStat& st, const float* l, const float* r, int n) noexcept
+{
+    float sq = 0, pk = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        const float a = l ? l[i] : 0.0f, b = r ? r[i] : a;
+        sq += 0.5f * (a * a + b * b);
+        pk = juce::jmax (pk, std::abs (a), std::abs (b));
+    }
+    float cur = st.sumSq.load (std::memory_order_relaxed);
+    while (! st.sumSq.compare_exchange_weak (cur, cur + sq, std::memory_order_relaxed)) {}
+    float p = st.peak.load (std::memory_order_relaxed);
+    while (pk > p && ! st.peak.compare_exchange_weak (p, pk, std::memory_order_relaxed)) {}
+    st.samples.fetch_add (n, std::memory_order_relaxed);
+}
+
 float Mixer::stripCost (const std::vector<InsertRef>& inserts) noexcept
 {
     float c = 0;
@@ -1304,6 +1321,7 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
     }
     const bool rec1 = rec != nullptr && c < (int) rec->channel.size() && rec->channel[(size_t) c] != nullptr;
     float inPkL = 0, inPkR = 0, gainPkL = 0, gainPkR = 0; // meter points ahead of the rack
+    float testSq = 0; // the test sources' power, for the input stats
     // Channels have no built-in processing: input gain/polarity and delay, then the plugin rack.
     if (play || cp.source == ChannelPlan::Source::input)
     {
@@ -1319,6 +1337,7 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
         };
         inPkL = absMax (s0);
         inPkR = absMax (s1);
+        addInputStat (inputStats[(size_t) c], s0, stereo ? s1 : s0, n);
         if (rec1)
         {
             if (s0) juce::FloatVectorOperations::copy (raw[0], s0, n); else juce::FloatVectorOperations::clear (raw[0], n);
@@ -1349,6 +1368,7 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
         float smpR = srcR * cp.gain;
         inPkL = juce::jmax (inPkL, std::abs (src));
         inPkR = juce::jmax (inPkR, std::abs (srcR));
+        testSq += 0.5f * (src * src + srcR * srcR);
         gainPkL = juce::jmax (gainPkL, std::abs (smp));
         gainPkR = juce::jmax (gainPkR, std::abs (smpR));
         if (tapIn[0]) tapIn[0][i] = smp; // INPUT tap: gain only
@@ -1359,6 +1379,16 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
         if (stereo) xs[1][i] = smpR;
     }
     if (rec1) recordChannel (c);
+    if (! (play || cp.source == ChannelPlan::Source::input)) // test sources (the block path counted its own)
+    {
+        auto& is = inputStats[(size_t) c];
+        float cur = is.sumSq.load (std::memory_order_relaxed);
+        while (! is.sumSq.compare_exchange_weak (cur, cur + testSq, std::memory_order_relaxed)) {}
+        const float pk = juce::jmax (inPkL, inPkR);
+        float p = is.peak.load (std::memory_order_relaxed);
+        while (pk > p && ! is.peak.compare_exchange_weak (p, pk, std::memory_order_relaxed)) {}
+        is.samples.fetch_add (n, std::memory_order_relaxed);
+    }
     chanEarlyPeaks[(size_t) c] = { inPkL, stereo ? inPkR : inPkL, gainPkL, stereo ? gainPkR : gainPkL };
     if (plan->isKeyPre[(size_t) c]) // its signal before the rack keys a plugin elsewhere
     {

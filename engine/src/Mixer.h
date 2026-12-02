@@ -77,6 +77,19 @@ public:
     /** each channel's peaks this block before and after its gain (the meter points ahead of the
         rack), written by whichever thread runs the strip, read by the summing pass after it */
     std::array<std::array<float, 4>, kNumChannels> chanEarlyPeaks {};
+    /** Each channel's source before its gain (what the interface delivers), since the last read:
+        mean square and peak, for line check (setting gain to the level the plugins were built
+        for). Written by the strip's thread, read and reset by the message thread. */
+    struct InputStat { std::atomic<float> sumSq { 0 }, peak { 0 }; std::atomic<int> samples { 0 }; };
+    std::array<InputStat, kNumChannels> inputStats {};
+    /** Read and reset a channel's input stats: {peak, rms} (linear). */
+    std::pair<float, float> takeInputStat (int c) noexcept
+    {
+        auto& s = inputStats[(size_t) c];
+        const int n = s.samples.exchange (0, std::memory_order_relaxed);
+        const float sq = s.sumSq.exchange (0, std::memory_order_relaxed), pk = s.peak.exchange (0, std::memory_order_relaxed);
+        return { pk, n > 0 ? std::sqrt (juce::jmax (0.0f, sq) / (float) n) : 0.0f };
+    }
     std::array<PeakMeter, kNumMeters> meters;
     LoudnessMeter loudness;
     // true-peak meter on the final program output (metering only: no processing, no latency).

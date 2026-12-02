@@ -1,0 +1,171 @@
+// Line check: set each channel's gain so its source reaches its plugins at the level they were
+// built for, whatever the preamps were set to this week. The show's plugins (compressors,
+// de-essers, Trackspacer...) were tuned for a certain level going in; the preamp on the stage box
+// changes week to week, so Merge re-trims every channel during the line check.
+//
+// Check: sources are checked one at a time. Every 400 ms Merge looks at each channel's level
+// before its gain; the channel being checked is the one furthest above its own expected level
+// (by at least 6 dB: the others only carry bleed). After 8 s of it playing, its trim is set so
+// the loud parts (90th percentile) land on its target, and the channel is done.
+//
+// Learn: the targets come from a check or a service that was gained right: while it plays (a
+// virtual-soundcheck recording, or live), each channel's level after gain is collected while it
+// plays, and its 90th percentile becomes the target.
+
+export const WINDOW_MS = 400;
+/** 400 ms windows of a source playing before a channel is done (8 s) */
+export const NEEDED_WINDOWS = 20;
+/** how far ahead of every other channel the one being checked must be */
+export const MARGIN_DB = 6;
+/** below this (before gain) nothing is playing */
+export const MIN_SIGNAL_DB = -60;
+/** a source peaking this high before gain is clipping at the preamp: no trim can undo that */
+export const CLIP_DB = -1;
+/** the most trim line check sets either way; beyond it the preamp is far off */
+export const MAX_TRIM_DB = 24;
+
+const BIN = 0.1, LO = -140, HI = 24;
+const NBINS = Math.round((HI - LO) / BIN);
+
+/** Levels in fixed 0.1 dB bins: percentiles over hours without keeping every window. */
+export class LevelHistogram {
+  private bins = new Uint32Array(NBINS);
+  count = 0;
+  add(db: number) {
+    const i = Math.min(NBINS - 1, Math.max(0, Math.floor((db - LO) / BIN)));
+    this.bins[i]++;
+    this.count++;
+  }
+  quantile(q: number): number {
+    if (!this.count) return -Infinity;
+    const want = q * (this.count - 1);
+    let seen = 0;
+    for (let i = 0; i < NBINS; i++) {
+      seen += this.bins[i];
+      if (seen > want) return LO + (i + 0.5) * BIN;
+    }
+    return HI;
+  }
+}
+
+const toDb = (x: number) => (x > 0 ? 20 * Math.log10(x) : -Infinity);
+
+export interface LcChannelInfo {
+  id: string;
+  /** the input gain as set (without the trim) */
+  gainDb: number;
+  /** the trim now */
+  trimDb: number;
+  /** the level it should reach going into its plugins (after gain); missing = can't be checked */
+  targetDb?: number;
+}
+
+export type LcStatus = 'noTarget' | 'waiting' | 'listening' | 'done';
+
+export interface LcChannelState {
+  status: LcStatus;
+  /** 400 ms windows heard so far */
+  windows: number;
+  /** highest peak before gain (dBFS) */
+  peakDb: number;
+  /** check: the level of its loud parts before gain (dBFS) */
+  levelDb?: number;
+  /** check: the trim set */
+  trimDb?: number;
+  /** clipping at the preamp: turn it down there */
+  hot?: boolean;
+  /** needed more than the maximum trim: turn the preamp up (the trim was capped) */
+  quiet?: boolean;
+  /** learn: the target learned so far (dBFS after gain) */
+  learnedDb?: number;
+}
+
+interface Acc { sq: number; pk: number }
+interface Per { hist: LevelHistogram; peak: number; floor: number; done?: { levelDb: number; trimDb: number; hot: boolean; quiet: boolean } }
+
+export interface LcDone { id: string; trimDb: number; levelDb: number; hot: boolean; quiet: boolean }
+
+export class LineCheck {
+  private acc = new Map<string, Acc>();
+  private per = new Map<string, Per>();
+  private ms = 0;
+  constructor(readonly mode: 'check' | 'learn') {}
+
+  private state(id: string): Per {
+    let p = this.per.get(id);
+    if (!p) this.per.set(id, (p = { hist: new LevelHistogram(), peak: -Infinity, floor: Infinity }));
+    return p;
+  }
+
+  /** Check a channel again (forget what was heard and its result). */
+  reset(id: string) {
+    this.per.delete(id);
+  }
+
+  /** One meter frame: each channel's source before gain over the last `dtMs` (linear peak and
+   *  rms). Returns the channels that finished in this frame (check mode). */
+  addFrame(levels: Record<string, { peak: number; rms: number }>, dtMs: number, channels: LcChannelInfo[]): LcDone[] {
+    for (const [id, l] of Object.entries(levels)) {
+      const a = this.acc.get(id) ?? { sq: 0, pk: 0 };
+      a.sq += l.rms * l.rms * dtMs;
+      a.pk = Math.max(a.pk, l.peak);
+      this.acc.set(id, a);
+    }
+    this.ms += dtMs;
+    if (this.ms < WINDOW_MS) return [];
+    const win = new Map<string, { db: number; pk: number }>();
+    for (const [id, a] of this.acc) win.set(id, { db: 10 * Math.log10(Math.max(1e-30, a.sq / this.ms)), pk: toDb(a.pk) });
+    this.acc.clear();
+    this.ms = 0;
+    return this.mode === 'check' ? this.checkWindow(win, channels) : (this.learnWindow(win, channels), []);
+  }
+
+  private checkWindow(win: Map<string, { db: number; pk: number }>, channels: LcChannelInfo[]): LcDone[] {
+    // each channel's lead over its own expected level: the one being checked is far ahead
+    const scored = channels
+      .filter((c) => c.targetDb !== undefined && (win.get(c.id)?.db ?? -Infinity) > MIN_SIGNAL_DB)
+      .map((c) => ({ c, w: win.get(c.id)!, score: win.get(c.id)!.db - (c.targetDb! - c.gainDb - c.trimDb) }))
+      .sort((a, b) => b.score - a.score);
+    if (!scored.length) return [];
+    const [best, second] = scored;
+    const p = this.state(best.c.id);
+    if (p.done || (second && best.score - second.score < MARGIN_DB)) return [];
+    p.hist.add(best.w.db);
+    p.peak = Math.max(p.peak, best.w.pk);
+    if (p.hist.count < NEEDED_WINDOWS) return [];
+    const levelDb = p.hist.quantile(0.9);
+    const want = best.c.targetDb! - levelDb - best.c.gainDb;
+    const quiet = want > MAX_TRIM_DB;
+    const trimDb = Math.round(Math.max(-MAX_TRIM_DB, Math.min(MAX_TRIM_DB, want)) * 10) / 10;
+    const hot = p.peak >= CLIP_DB;
+    p.done = { levelDb, trimDb, hot, quiet };
+    return [{ id: best.c.id, trimDb, levelDb, hot, quiet }];
+  }
+
+  private learnWindow(win: Map<string, { db: number; pk: number }>, channels: LcChannelInfo[]) {
+    for (const c of channels) {
+      const w = win.get(c.id);
+      if (!w || !isFinite(w.db)) continue;
+      const p = this.state(c.id);
+      // a slowly rising noise floor: playing = well above it (and above the silence line)
+      p.floor = Math.min(isFinite(p.floor) ? p.floor + 0.05 : w.db, w.db);
+      if (w.db > MIN_SIGNAL_DB && w.db > p.floor + 20) {
+        p.hist.add(w.db + c.gainDb + c.trimDb);
+        p.peak = Math.max(p.peak, w.pk);
+      }
+    }
+  }
+
+  /** What each channel is up to, for the panel. */
+  status(c: LcChannelInfo): LcChannelState {
+    const p = this.per.get(c.id);
+    const windows = p?.hist.count ?? 0;
+    const peakDb = p?.peak ?? -Infinity;
+    if (this.mode === 'learn') {
+      return { status: windows >= NEEDED_WINDOWS ? 'done' : windows ? 'listening' : 'waiting', windows, peakDb, ...(windows >= NEEDED_WINDOWS ? { learnedDb: Math.round(p!.hist.quantile(0.9) * 10) / 10 } : {}) };
+    }
+    if (c.targetDb === undefined) return { status: 'noTarget', windows, peakDb };
+    if (p?.done) return { status: 'done', windows, peakDb, ...p.done };
+    return { status: windows ? 'listening' : 'waiting', windows, peakDb };
+  }
+}
