@@ -6,11 +6,13 @@
 // Check: sources are checked one at a time. Every 400 ms Merge looks at each channel's level
 // before its gain; the channel being checked is the one furthest above its own expected level
 // (by at least 6 dB: the others only carry bleed). After 8 s of it playing, its gain is set so
-// the loud parts (90th percentile) land on its target, and the channel is done.
+// its loud parts peak at its target (the 90th percentile of its 400 ms peaks, so one stray
+// transient doesn't decide it) and the channel is done. Targets are peak levels, the same as the
+// meters show; and no gain is set that would take the loudest peak heard above -1 dBFS.
 //
 // Learn: the targets come from a check or a service that was gained right: while it plays (a
-// virtual-soundcheck recording, or live), each channel's level after gain is collected while it
-// plays, and its 90th percentile becomes the target.
+// virtual-soundcheck recording, or live), each channel's peaks after gain are collected while it
+// plays, and their 90th percentile becomes the target.
 
 export const WINDOW_MS = 400;
 /** 400 ms windows of a source playing before a channel is done (8 s) */
@@ -21,6 +23,8 @@ export const MARGIN_DB = 6;
 export const MIN_SIGNAL_DB = -60;
 /** a source peaking this high before gain is clipping at the preamp: no gain in Merge can undo that */
 export const CLIP_DB = -1;
+/** line check never sets a gain that takes the loudest peak it heard above this (after gain) */
+export const PEAK_CEILING_DB = -1;
 /** the channel gain's range: a gain needed beyond it means the preamp is far off */
 export const GAIN_MIN_DB = -24;
 export const GAIN_MAX_DB = 48;
@@ -57,7 +61,8 @@ export interface LcChannelInfo {
   id: string;
   /** the channel's gain now */
   gainDb: number;
-  /** the level it should reach going into its plugins (after gain); missing = can't be checked */
+  /** where its loud parts should peak going into its plugins (dBFS after gain, as the meters
+   *  show); missing = can't be checked */
   targetDb?: number;
 }
 
@@ -69,7 +74,7 @@ export interface LcChannelState {
   windows: number;
   /** highest peak before gain (dBFS) */
   peakDb: number;
-  /** check: the level of its loud parts before gain (dBFS) */
+  /** check: where its loud parts peaked before gain (dBFS) */
   levelDb?: number;
   /** check: the gain set */
   gainDb?: number;
@@ -77,14 +82,16 @@ export interface LcChannelState {
   hot?: boolean;
   /** needed over +30 dB: turn the preamp up (the gain is set, but the noise comes up with it) */
   quiet?: boolean;
+  /** the target would have taken its loudest peak over -1 dBFS: the gain stopped short of it */
+  limited?: boolean;
   /** learn: the target learned so far (dBFS after gain) */
   learnedDb?: number;
 }
 
 interface Acc { sq: number; pk: number }
-interface Per { hist: LevelHistogram; peak: number; floor: number; done?: { levelDb: number; gainDb: number; hot: boolean; quiet: boolean } }
+interface Per { hist: LevelHistogram; peak: number; floor: number; done?: { levelDb: number; gainDb: number; hot: boolean; quiet: boolean; limited: boolean } }
 
-export interface LcDone { id: string; gainDb: number; levelDb: number; hot: boolean; quiet: boolean }
+export interface LcDone { id: string; gainDb: number; levelDb: number; hot: boolean; quiet: boolean; limited: boolean }
 
 export class LineCheck {
   private acc = new Map<string, Acc>();
@@ -125,22 +132,25 @@ export class LineCheck {
     // each channel's lead over its own expected level: the one being checked is far ahead
     const scored = channels
       .filter((c) => c.targetDb !== undefined && (win.get(c.id)?.db ?? -Infinity) > MIN_SIGNAL_DB)
-      .map((c) => ({ c, w: win.get(c.id)!, score: win.get(c.id)!.db - (c.targetDb! - c.gainDb) }))
+      .map((c) => ({ c, w: win.get(c.id)!, score: win.get(c.id)!.pk - (c.targetDb! - c.gainDb) }))
       .sort((a, b) => b.score - a.score);
     if (!scored.length) return [];
     const [best, second] = scored;
     const p = this.state(best.c.id);
     if (p.done || (second && best.score - second.score < MARGIN_DB)) return [];
-    p.hist.add(best.w.db);
+    p.hist.add(best.w.pk);
     p.peak = Math.max(p.peak, best.w.pk);
     if (p.hist.count < NEEDED_WINDOWS) return [];
     const levelDb = p.hist.quantile(0.9);
     const want = best.c.targetDb! - levelDb;
+    // never past the ceiling with the loudest peak it heard
+    const ceiling = PEAK_CEILING_DB - p.peak;
+    const limited = want > ceiling + 0.05;
     const quiet = want > LOW_PREAMP_GAIN_DB;
-    const gainDb = Math.round(Math.max(GAIN_MIN_DB, Math.min(GAIN_MAX_DB, want)) * 10) / 10;
+    const gainDb = Math.round(Math.max(GAIN_MIN_DB, Math.min(GAIN_MAX_DB, want, ceiling)) * 10) / 10;
     const hot = p.peak >= CLIP_DB;
-    p.done = { levelDb, gainDb, hot, quiet };
-    return [{ id: best.c.id, gainDb, levelDb, hot, quiet }];
+    p.done = { levelDb, gainDb, hot, quiet, limited };
+    return [{ id: best.c.id, gainDb, levelDb, hot, quiet, limited }];
   }
 
   private learnWindow(win: Map<string, { db: number; pk: number }>, channels: LcChannelInfo[]) {
@@ -151,7 +161,7 @@ export class LineCheck {
       // a slowly rising noise floor: playing = well above it (and above the silence line)
       p.floor = Math.min(isFinite(p.floor) ? p.floor + 0.05 : w.db, w.db);
       if (w.db > MIN_SIGNAL_DB && w.db > p.floor + 20) {
-        p.hist.add(w.db + c.gainDb);
+        p.hist.add(w.pk + c.gainDb); // its peaks after gain
         p.peak = Math.max(p.peak, w.pk);
       }
     }

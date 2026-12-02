@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { LineCheck, NEEDED_WINDOWS, type LcChannelInfo } from './lineCheck';
 
 const lin = (db: number) => Math.pow(10, db / 20);
-/** feed `seconds` of frames (33 ms) where each channel plays at the given rms (dBFS, before gain) */
-function feed(lc: LineCheck, seconds: number, levels: Record<string, number>, chans: LcChannelInfo[], peakOver = 10) {
+/** feed `seconds` of frames (33 ms) where each channel peaks at the given level (dBFS, before
+ *  gain); its rms is `crest` dB lower (speech: ~15-20) */
+function feed(lc: LineCheck, seconds: number, levels: Record<string, number>, chans: LcChannelInfo[], crest = 15) {
   const done = [];
   for (let t = 0; t < seconds * 1000; t += 33) {
     const frame: Record<string, { peak: number; rms: number }> = {};
-    for (const [id, db] of Object.entries(levels)) frame[id] = { rms: lin(db), peak: lin(db + peakOver) };
+    for (const [id, db] of Object.entries(levels)) frame[id] = { peak: lin(db), rms: lin(db - crest) };
     done.push(...lc.addFrame(frame, 33, chans));
   }
   return done;
@@ -45,9 +46,9 @@ describe('line check', () => {
 
   it('flags a source clipping at the preamp, and one so low the preamp should come up', () => {
     const lc = new LineCheck('check');
-    const hot = feed(lc, 10, { ch1: -5, ch2: -80 }, chans(), 6); // peaks at +1 dBFS before gain
+    const hot = feed(lc, 10, { ch1: 0.5, ch2: -80 }, chans()); // peaks over -1 dBFS before gain
     expect(hot[0].hot).toBe(true);
-    const quiet = feed(lc, 10, { ch1: -110, ch2: -55 }, chans()); // needs +35 dB: the preamp is low
+    const quiet = feed(lc, 10, { ch1: -110, ch2: -55 }, chans(), 3); // needs +35 dB: the preamp is low
     expect(quiet[0]).toMatchObject({ id: 'ch2', quiet: true });
     expect(quiet[0].gainDb).toBeCloseTo(35, 0);
   });
@@ -70,5 +71,24 @@ describe('line check', () => {
     expect(lc.status(c[0]).learnedDb).toBeCloseTo(-18, 0);
     expect(lc.status(c[1]).learnedDb).toBeCloseTo(-15, 0);
     expect(lc.status(c[0]).windows).toBeGreaterThanOrEqual(NEEDED_WINDOWS);
+  });
+
+  it('hits a peak target the way the meters read it (a headset mic: peaks at -29 before gain, target -10 -> +19)', () => {
+    const lc = new LineCheck('check');
+    const c: LcChannelInfo[] = [{ id: 'ch1', gainDb: 0, targetDb: -10 }];
+    // speech: peaks -29 dBFS, average ~18 dB lower (what used to be matched, giving ~+37)
+    const d = feed(lc, 10, { ch1: -29 }, c, 18);
+    expect(d[0].gainDb).toBeCloseTo(19, 0);
+    expect(d[0].limited).toBe(false);
+  });
+
+  it('never sets a gain that takes the loudest peak heard over -1 dBFS', () => {
+    const lc = new LineCheck('check');
+    const c: LcChannelInfo[] = [{ id: 'ch1', gainDb: 0, targetDb: -3 }];
+    // loud parts peak at -30, with one shout at -6: the target would want +27, the shout allows +5
+    feed(lc, 0.4, { ch1: -6 }, c); // one 400 ms window with the shout
+    const d = feed(lc, 10, { ch1: -30 }, c);
+    expect(d[0].limited).toBe(true);
+    expect(d[0].gainDb).toBeCloseTo(5, 0);
   });
 });

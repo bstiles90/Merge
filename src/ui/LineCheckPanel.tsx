@@ -58,7 +58,7 @@ export function LineCheckPanel() {
       </div>
       <table className="list lc-table">
         <thead>
-          <tr><th>Ch</th><th>Target</th><th>Gain</th><th>Status</th><th /></tr>
+          <tr><th>Ch</th><th title="Where its loud parts should peak (dBFS after gain, as the meters read)">Target peak</th><th>Gain</th><th>Status</th><th /></tr>
         </thead>
         <tbody>
           {chans.map((c) => {
@@ -67,7 +67,7 @@ export function LineCheckPanel() {
               <tr key={c.id}>
                 <td className="lc-name"><span className="dot" style={{ background: c.color }} /> {c.id.slice(2)} {c.name}</td>
                 <td>
-                  <input className="lc-target" type="number" step={0.5} value={c.lineCheckTargetDb ?? ''} placeholder="—" title="The level going into its plugins (dBFS, loud parts, after gain)"
+                  <input className="lc-target" type="number" step={0.5} value={c.lineCheckTargetDb ?? ''} placeholder="—" title="Where its loud parts should peak going into its plugins (dBFS after gain, as the meters read)"
                     onChange={(e) => s.updateChannel(c.id, { lineCheckTargetDb: e.target.value === '' ? undefined : Number(e.target.value) })} />
                 </td>
                 <td className="num">{fmt(c.gainDb)}</td>
@@ -85,15 +85,16 @@ export function LineCheckPanel() {
 function StatusText({ st, mode, target }: { st: ReturnType<typeof lineCheckStatus>; mode: 'check' | 'learn' | null; target?: number }) {
   if (!mode || !st) return <span className="hint">{target === undefined ? 'No target yet' : 'Ready'}</span>;
   if (mode === 'learn') {
-    if (st.status === 'done') return <span>Learned {fmt(st.learnedDb)} dBFS</span>;
+    if (st.status === 'done') return <span>Learned: peaks at {fmt(st.learnedDb)} dBFS</span>;
     return <Progress n={st.windows} label={st.windows ? 'Listening' : 'Not heard yet'} />;
   }
   if (st.status === 'noTarget') return <span className="hint">No target (learn one)</span>;
   if (st.status === 'waiting') return <span className="hint">Waiting for it</span>;
   if (st.status === 'listening') return <Progress n={st.windows} label="Listening" />;
   return (
-    <span className={st.hot || st.quiet ? 'lc-warn' : 'lc-ok'}>
+    <span className={st.hot || st.quiet || st.limited ? 'lc-warn' : 'lc-ok'}>
       ✓ Gain set to {fmt(st.gainDb)} dB
+      {st.limited && ` · stopped short of the target so its loudest peak stays under -1 dBFS`}
       {st.hot && ` · clipping at the preamp (peaks over ${CLIP_DB} dBFS): turn it down there and check again`}
       {st.quiet && ` · the preamp is low (over +${LOW_PREAMP_GAIN_DB} dB of gain brings its noise up): turn it up and check again`}
     </span>
