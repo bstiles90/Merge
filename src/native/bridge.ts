@@ -580,6 +580,7 @@ function onMessage(m: any) {
         } else uiLog('no saved show found: starting with the default show');
         if (useNative.getState().splash) useNative.setState((st) => ({ splash: { ...(st.splash ?? { media: 'none' as const }), phase: 'load', showReady: true } }));
         autosaveReady = true;
+        schedulePlan(); // a show is chosen: its mix goes to the engine now (it was held back until here)
         applyCrashedPlugin(true);
       }
       break;
@@ -743,6 +744,7 @@ function onMessage(m: any) {
         // opened from the loading screen at app start: autosaving begins now
         if (!autosaveReady) {
           autosaveReady = true;
+          schedulePlan(); // a show is chosen: its mix goes to the engine now (it was held back until here)
           applyCrashedPlugin(true);
         }
       } catch (err) {
@@ -936,6 +938,7 @@ export function startNewShow() {
   afterShowOpened();
   if (!autosaveReady) {
     autosaveReady = true;
+    schedulePlan(); // a show is chosen: its mix goes to the engine now (it was held back until here)
     applyCrashedPlugin(true);
   }
 }
