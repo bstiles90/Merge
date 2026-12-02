@@ -34,7 +34,6 @@ function stripChanges(a: Channel | Bus, b: Channel | Bus): string[] {
   if (!near(a.faderDb, b.faderDb)) out.push(`fader ${db(a.faderDb)} → ${db(b.faderDb)}`);
   if (a.mute !== b.mute) out.push(b.mute ? 'mute' : 'unmute');
   if ('pan' in a && 'pan' in b && !near(a.pan, b.pan)) out.push('pan');
-  if ('gainDb' in a && 'gainDb' in b && !near(a.gainDb, b.gainDb)) out.push(`gain ${a.gainDb.toFixed(1)} → ${b.gainDb.toFixed(1)}`);
   const sc = sendsChanged(a.sends, b.sends);
   if (sc) out.push(`${sc} send${sc > 1 ? 's' : ''}`);
   if ('mainAssign' in a && 'mainAssign' in b && a.mainAssign !== b.mainAssign) out.push(b.mainAssign ? 'to Main' : 'off Main');

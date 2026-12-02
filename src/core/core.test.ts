@@ -184,3 +184,16 @@ describe('DCAs control level and mute (what the engine gets)', () => {
     expect(s.buses.find((b) => b.id === 'bus2')!.dcas).toEqual(['dca1']);
   });
 });
+
+describe('gain is outside scene scope', () => {
+  it('recalling a scene leaves every gain where it is (polarity and delay still recall)', () => {
+    let s = defaultState();
+    s = { ...s, channels: s.channels.map((c) => (c.id === 'ch1' ? { ...c, gainDb: 10, phaseInvert: false } : c)) };
+    const scene = { id: 'sc', name: 'Worship', snapshot: takeSnapshot(s) } as any;
+    // line check moved the gain this week; someone flipped the polarity
+    s = { ...s, channels: s.channels.map((c) => (c.id === 'ch1' ? { ...c, gainDb: 16, phaseInvert: true } : c)) };
+    const after = applyScene(s, scene).channels[0];
+    expect(after.gainDb).toBe(16);
+    expect(after.phaseInvert).toBe(false);
+  });
+});

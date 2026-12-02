@@ -73,17 +73,3 @@ export function resetChannel(ch: Channel): Channel {
 
 /** Clear a channel completely: back to an empty, unused channel (hidden until Show unused). */
 export const clearChannel = (ch: Channel): Channel => makeChannel(Number(ch.id.replace(/^ch/, '')));
-
-/** Set a channel's gain and move it by the same amount in every stored scene, so a recall never
- *  brings back last week's gain and any differences between scenes are kept (line check: the
- *  preamps moved, so the whole gain structure moves with them). */
-export function setGainEverywhere(s: Pick<ConsoleState, 'channels' | 'scenes'>, id: string, gainDb: number): Pick<ConsoleState, 'channels' | 'scenes'> {
-  const cur = s.channels.find((c) => c.id === id);
-  if (!cur) return { channels: s.channels, scenes: s.scenes };
-  const delta = gainDb - cur.gainDb;
-  const shift = (c: Channel) => (c.id === id ? { ...c, gainDb: Math.round((c.gainDb + delta) * 10) / 10 } : c);
-  return {
-    channels: s.channels.map((c) => (c.id === id ? { ...c, gainDb } : c)),
-    scenes: s.scenes.map((sc) => (sc.snapshot.channels.some((c) => c.id === id) ? { ...sc, snapshot: { ...sc.snapshot, channels: sc.snapshot.channels.map(shift) } } : sc)),
-  };
-}

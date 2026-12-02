@@ -1,12 +1,11 @@
 // Line check, running: listens to each channel's level before gain (sent with the meters),
-// sets a channel's gain (and moves it in every scene) the moment it's done, and starts / stops with a scene marked
+// sets a channel's gain the moment it's done (scenes never recall gain), and starts / stops with a scene marked
 // "starts line check". The logic itself is in core/lineCheck.ts.
 
 import { create } from 'zustand';
 import { LineCheck, type LcChannelInfo, type LcChannelState } from '../core/lineCheck';
 import { useConsole } from '../core/store';
 import type { Channel } from '../core/types';
-import { setGainEverywhere } from '../core/channels';
 import { onInputLevels } from './bridge';
 
 export const useLineCheck = create<{ mode: 'check' | 'learn' | null; byScene?: string; tick: number; doneCount: number }>(() => ({ mode: null, tick: 0, doneCount: 0 }));
@@ -27,8 +26,8 @@ function onFrame(levels: [number, number][]) {
   levels.forEach(([peak, rms], i) => (frame[`ch${i + 1}`] = { peak, rms }));
   const st = useConsole.getState();
   const done = lc.addFrame(frame, dt, st.channels.map(info));
-  // the gain, here and in every scene (so no recall brings back last week's)
-  for (const d of done) st.update((x) => setGainEverywhere(x, d.id, d.gainDb));
+  // scenes never recall gain, so setting it here is all it takes
+  for (const d of done) st.updateChannel(d.id, { gainDb: d.gainDb });
   // the panel redraws a few times a second (and at once when a channel finishes)
   if (done.length || now - lastTick > 250) {
     lastTick = now;

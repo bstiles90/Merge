@@ -12,7 +12,7 @@ export function takeSnapshot(s: ConsoleState): MixSnapshot {
 
 /** The parts a strip's recall safe can protect, with what each covers. */
 export const SAFE_PARTS: { id: SafePart; label: string; about: string }[] = [
-  { id: 'input', label: 'Input', about: 'Gain, polarity, delay' },
+  { id: 'input', label: 'Input', about: 'Polarity and delay (gain is never in a scene: it follows the line check)' },
   { id: 'fader', label: 'Fader', about: 'Fader level' },
   { id: 'mute', label: 'Mute', about: 'Mute on / off' },
   { id: 'pan', label: 'Pan', about: 'Pan / balance' },
@@ -58,7 +58,8 @@ function recallChannel(cur: Channel, saved: Channel, scene: Scene): Channel {
   const safe = (p: SafePart) => isSafe(cur, p) || !partInScope(scene, p);
   return {
     ...cur,
-    ...(safe('input') ? {} : { gainDb: saved.gainDb, phaseInvert: saved.phaseInvert, delayMs: saved.delayMs }),
+    // gain is never recalled: it's set for this week's preamps (line check), not per scene
+    ...(safe('input') ? {} : { phaseInvert: saved.phaseInvert, delayMs: saved.delayMs }),
     ...(safe('fader') ? {} : { faderDb: saved.faderDb }),
     ...(safe('mute') ? {} : { mute: saved.mute }),
     ...(safe('pan') ? {} : { pan: saved.pan }),

@@ -21,13 +21,12 @@ function fadePaths(from: ConsoleState, to: ConsoleState): { path: Path; a: numbe
     out.push({ path, a: dbLike ? toNum(a0) : a0, b: dbLike ? toNum(b0) : b0, raw: b0 });
   };
   to.channels.forEach((c, i) => {
-    const ch = (f: (x: ConsoleState['channels'][number]) => number, k: 'faderDb' | 'pan' | 'gainDb'): Path => ({
+    const ch = (f: (x: ConsoleState['channels'][number]) => number, k: 'faderDb' | 'pan'): Path => ({
       get: (s) => f(s.channels[i]),
       set: (s, v) => ({ ...s, channels: s.channels.map((x, j) => (j === i ? { ...x, [k]: v } : x)) }),
     });
     add(ch((x) => x.faderDb, 'faderDb'), true);
     add(ch((x) => x.pan, 'pan'), false);
-    add(ch((x) => x.gainDb, 'gainDb'), false);
     for (const bus of Object.keys(c.sends)) {
       const prev = from.channels[i].sends[bus];
       if (!prev || !c.sends[bus]) continue;

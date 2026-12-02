@@ -26,7 +26,7 @@ export function LineCheckPanel() {
       </div>
       <p className="hint">
         Sets each channel's gain so its source reaches its plugins at the level they were built for, whatever the preamps were set to this week.
-        Check sources <b>one at a time</b>: each channel listens for about 8 seconds of its source, sets its gain and is done. The gain moves by the same amount in every scene, so no recall brings back last week's.
+        Check sources <b>one at a time</b>: each channel listens for about 8 seconds of its source, sets its gain and is done. Scenes never recall gain, so it stays as set.
         A scene can start line check when it's recalled (Scenes › Notes).
       </p>
       <div className="row wrap lc-actions">
