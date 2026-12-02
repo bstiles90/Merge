@@ -368,6 +368,8 @@ export interface ConsoleState {
   macrosRunning?: string[];
   /** emergency: every plugin bypassed (session only, not saved; each plugin keeps its own bypass) */
   pluginsBypassed?: boolean;
+  /** line check running (session only): a key, OSC (/merge/linecheck), a scene or the panel turns it on */
+  lineCheckOn?: boolean;
   /** safe mode: no plugins loaded at all; the show keeps them and their settings (session only) */
   safeMode?: boolean;
   /** console lock: the screen, keys, MIDI and surfaces do nothing until unlocked (session only) */

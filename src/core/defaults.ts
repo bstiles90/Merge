@@ -236,6 +236,7 @@ export function defaultState(): ConsoleState {
     meterPoint: 1,
     showUnusedChannels: false,
     pluginsBypassed: false,
+    lineCheckOn: false,
     safeMode: false,
     locked: false,
   };

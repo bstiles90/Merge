@@ -108,13 +108,13 @@ export const useConsole = create<ConsoleStore>()(withStereoLinks((set, get) => (
     set({ ...next, keyStates: { ...s.keyStates, [id]: false } });
   },
   // safe mode carries over: a show opened in safe mode opens without its plugins
-  loadShow: (show) => set({ ...defaultState(), ...show, keyStates: {}, pluginsBypassed: false, locked: false, safeMode: !!get().safeMode }),
+  loadShow: (show) => set({ ...defaultState(), ...show, keyStates: {}, pluginsBypassed: false, lineCheckOn: false, locked: false, safeMode: !!get().safeMode }),
 })));
 
 // ---- show files ------------------------------------------------------------
 // JSON has no Infinity; encode -Infinity faders as the string "-inf".
 export function serializeShow(s: ConsoleState): string {
-  const { keyStates: _k, macrosRunning: _m, pluginsBypassed: _pb, safeMode: _sm, locked: _l, ...rest } = s;
+  const { keyStates: _k, macrosRunning: _m, pluginsBypassed: _pb, safeMode: _sm, locked: _l, lineCheckOn: _lc, ...rest } = s;
   return JSON.stringify(
     { format: 'merge-show', version: 1, show: { ...rest, transport: { ...s.transport, playing: false, recording: false } } },
     (_key, v) => (v === -Infinity ? '-inf' : v),

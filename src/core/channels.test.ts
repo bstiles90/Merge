@@ -105,3 +105,11 @@ describe('line check gain', () => {
     expect(ch1.trimDb).toBeUndefined();
   });
 });
+
+describe('line check switch', () => {
+  it('is session only: never saved with the show, off when a show opens', () => {
+    const s = { ...defaultState(), lineCheckOn: true };
+    expect(serializeShow(s)).not.toContain('lineCheckOn');
+    expect(parseShow(serializeShow(s)).lineCheckOn).toBe(false);
+  });
+});

@@ -11,7 +11,8 @@
 //   /merge/ch/<n>/solo [1|0]      channels only
 //   /merge/play  /merge/stop  /merge/record  /merge/marker
 //   /merge/plugins/bypass [1|0]   /merge/plugins/safe [1|0]   /merge/lock [1|0]
-//   /merge/talkback [1|0]         /merge/dim [1|0]
+//   /merge/linecheck [1|0]        line check on / off (each channel sets its gain as it's checked)
+//   /merge/dim [1|0]
 
 import { faderPosToDb } from '../core/mix';
 import type { ActionCall, ConsoleState } from '../core/types';
@@ -73,6 +74,8 @@ export function oscCalls(s: ConsoleState, address: string, args: unknown[]): Osc
       return { calls: setVia(call('talkback.toggle'), s.talkback.active, on) };
     case 'dim':
       return { calls: setVia(call('monitor.dim'), s.monitor.dim, on) };
+    case 'linecheck':
+      return { calls: setVia(call('lineCheck.toggle'), !!s.lineCheckOn, on) };
   }
 
   // strips: /merge/ch/3/fader, /merge/main/mute

@@ -39,3 +39,18 @@ describe('OSC', () => {
     expect(oscCalls(s, '/merge/ch/999/fader', [0]).calls).toEqual([]);
   });
 });
+
+describe('OSC line check (started remotely, no operator)', () => {
+  it('/merge/linecheck 1 turns it on, 0 off, no value toggles; sending 1 twice keeps it on', () => {
+    let s = defaultState();
+    const send = (args: unknown[]) => (s = runActions(s, oscCalls(s, '/merge/linecheck', args).calls));
+    send([1]);
+    expect(s.lineCheckOn).toBe(true);
+    send([1]);
+    expect(s.lineCheckOn).toBe(true);
+    send([0]);
+    expect(s.lineCheckOn).toBe(false);
+    send([]);
+    expect(s.lineCheckOn).toBe(true);
+  });
+});

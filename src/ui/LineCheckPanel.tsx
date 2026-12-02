@@ -4,7 +4,7 @@
 import { visibleChannels } from '../core/channels';
 import { CLIP_DB, LOW_PREAMP_GAIN_DB, NEEDED_WINDOWS } from '../core/lineCheck';
 import { useConsole } from '../core/store';
-import { lineCheckStatus, recheckChannel, saveLearnedTargets, startLineCheck, stopLineCheck, useLineCheck } from '../native/lineCheckRun';
+import { lineCheckStatus, recheckChannel, saveLearnedTargets, setLineCheck, startLearning, stopLearning, useLineCheck } from '../native/lineCheckRun';
 import { useNative } from '../native/bridge';
 import { UnusedToggle } from './UnusedToggle';
 import { useState } from 'react';
@@ -27,15 +27,16 @@ export function LineCheckPanel() {
       <p className="hint">
         Sets each channel's gain so its source reaches its plugins at the level they were built for, whatever the preamps were set to this week.
         Check sources <b>one at a time</b>: each channel listens for about 8 seconds of its source, sets its gain and is done. Scenes never recall gain, so it stays as set.
-        A scene can start line check when it's recalled (Scenes › Notes).
+        With no one at the computer, start it remotely: OSC <code>/merge/linecheck 1</code> (or <code>/merge/cue</code> to a scene with “Starts line check”), or a user key set to <i>Line check</i> (Stream Deck, MIDI, control surface).
+        It stops by itself when another scene is recalled, or after 10 minutes with no channel checked, so it never runs into the service.
       </p>
       <div className="row wrap lc-actions">
         {lcs.mode === null && (
           <>
-            <button className="primary" disabled={!connected || !withTarget} onClick={() => { setSaved(null); startLineCheck('check'); }} title={withTarget ? 'Start listening: check sources one at a time' : 'Learn targets first'}>
+            <button className="primary" disabled={!connected || !withTarget} onClick={() => { setSaved(null); setLineCheck(true); }} title={withTarget ? 'Start listening: check sources one at a time' : 'Learn targets first'}>
               Start line check
             </button>
-            <button disabled={!connected} onClick={() => { setSaved(null); startLineCheck('learn'); }} title="Learn each channel's target from a check or service that was gained right (play the recording or check live)">
+            <button disabled={!connected} onClick={() => { setSaved(null); startLearning(); }} title="Learn each channel's target from a check or service that was gained right (play the recording or check live)">
               Learn targets…
             </button>
             {saved !== null && <span className="hint">{saved} target{saved === 1 ? '' : 's'} saved</span>}
@@ -43,15 +44,15 @@ export function LineCheckPanel() {
         )}
         {lcs.mode === 'check' && (
           <>
-            <span className="lc-live">● Checking: play each source on its own{lcs.byScene ? ' (started by a scene)' : ''}</span>
-            <button onClick={stopLineCheck}>Stop</button>
+            <span className="lc-live">● Checking: play each source on its own</span>
+            <button onClick={() => setLineCheck(false)}>Stop</button>
           </>
         )}
         {lcs.mode === 'learn' && (
           <>
             <span className="lc-live">● Learning: play the approved recording or check (gains as they should be)</span>
-            <button className="primary" onClick={() => { setSaved(saveLearnedTargets()); stopLineCheck(); }}>Save targets</button>
-            <button onClick={stopLineCheck}>Cancel</button>
+            <button className="primary" onClick={() => { setSaved(saveLearnedTargets()); stopLearning(); }}>Save targets</button>
+            <button onClick={stopLearning}>Cancel</button>
           </>
         )}
       </div>

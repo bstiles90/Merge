@@ -258,6 +258,14 @@ const defs: ActionDef[] = [
     run: (s) => layerStep(s, -1),
   },
   {
+    type: 'lineCheck.toggle',
+    label: 'Line check (each channel sets its gain as its source is checked)',
+    category: 'Scene',
+    args: [],
+    run: (s) => ({ ...s, lineCheckOn: !s.lineCheckOn }),
+    isOn: (s) => !!s.lineCheckOn,
+  },
+  {
     type: 'plugins.bypassAll',
     label: 'Emergency: bypass all plugins',
     category: 'Plugin',
