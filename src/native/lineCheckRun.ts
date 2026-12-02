@@ -28,6 +28,9 @@ const partnerOf = (id: string) => {
   const l = useConsole.getState().stereoLinks.find((x) => x.left === id || x.right === id);
   return l ? (l.left === id ? l.right : l.left) : undefined;
 };
+/** Line check only ever sets channels fed by an interface input (or playing back a recording, in
+ *  virtual soundcheck): never buses, test sources or channels with nothing patched */
+export const checkable = (c: Channel) => c.inputMode === 'playback' || c.source.kind === 'input';
 const info = (c: Channel): LcChannelInfo => ({ id: c.id, gainDb: c.gainDb, targetDb: c.lineCheckTargetDb, linkedWith: partnerOf(c.id) });
 
 function onFrame(levels: [number, number][]) {
@@ -38,7 +41,7 @@ function onFrame(levels: [number, number][]) {
   const frame: Record<string, { peak: number; rms: number }> = {};
   levels.forEach(([peak, rms], i) => (frame[`ch${i + 1}`] = { peak, rms }));
   const st = useConsole.getState();
-  const done = lc.addFrame(frame, dt, st.channels.map(info));
+  const done = lc.addFrame(frame, dt, st.channels.filter(checkable).map(info));
   // scenes never recall gain, so setting it here is all it takes
   for (const d of done) st.updateChannel(d.id, { gainDb: d.gainDb });
   if (done.length) lastProgress = now;
@@ -97,7 +100,7 @@ export function saveLearnedTargets(): number {
   if (!lc || lc.mode !== 'learn') return 0;
   const st = useConsole.getState();
   let n = 0;
-  for (const c of st.channels) {
+  for (const c of st.channels.filter(checkable)) {
     const r = lc.status(info(c));
     if (r.learnedDb !== undefined) {
       st.updateChannel(c.id, { lineCheckTargetDb: r.learnedDb });

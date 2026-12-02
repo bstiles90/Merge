@@ -307,7 +307,7 @@ function VirtualSoundcheckChip() {
 /** While line check runs: how many channels are set. */
 function LineCheckChip() {
   const lc = useLineCheck();
-  const total = useConsole((s) => s.channels.filter((c) => c.lineCheckTargetDb !== undefined).length);
+  const total = useConsole((s) => s.channels.filter((c) => (c.source.kind === 'input' || c.inputMode === 'playback') && c.lineCheckTargetDb !== undefined).length);
   if (!lc.mode) return null;
   return (
     <div className="load-chip lc-chip" title={lc.mode === 'check' ? 'Line check: each channel sets its gain as its source is checked (Setup › Line check)' : 'Learning line-check targets (Setup › Line check)'}>

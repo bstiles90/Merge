@@ -4,7 +4,7 @@
 import { visibleChannels } from '../core/channels';
 import { CLIP_DB, LOW_PREAMP_GAIN_DB, NEEDED_WINDOWS } from '../core/lineCheck';
 import { useConsole } from '../core/store';
-import { lineCheckStatus, recheckChannel, saveLearnedTargets, setLineCheck, startLearning, stopLearning, useLineCheck } from '../native/lineCheckRun';
+import { checkable, lineCheckStatus, recheckChannel, saveLearnedTargets, setLineCheck, startLearning, stopLearning, useLineCheck } from '../native/lineCheckRun';
 import { useNative } from '../native/bridge';
 import { UnusedToggle } from './UnusedToggle';
 import { useState } from 'react';
@@ -16,8 +16,9 @@ export function LineCheckPanel() {
   const lcs = useLineCheck();
   const connected = useNative((n) => n.status === 'connected');
   const [saved, setSaved] = useState<number | null>(null);
-  const chans = visibleChannels(s);
-  const withTarget = s.channels.filter((c) => c.lineCheckTargetDb !== undefined).length;
+  // inputs only: never buses, test sources or channels with nothing patched
+  const chans = visibleChannels(s).filter(checkable);
+  const withTarget = s.channels.filter((c) => checkable(c) && c.lineCheckTargetDb !== undefined).length;
   return (
     <div className="panel line-check">
       <div className="panel-title row between">
@@ -63,7 +64,7 @@ export function LineCheckPanel() {
       </div>
       <table className="list lc-table">
         <thead>
-          <tr><th>Ch</th><th title="Where its loud parts should peak (dBFS after gain, as the meters read)">Target peak</th><th>Gain</th><th>Status</th><th /></tr>
+          <tr><th>Ch</th><th>Source</th><th title="Where its loud parts should peak (dBFS after gain, as the meters read)">Target peak</th><th>Gain</th><th>Status</th><th /></tr>
         </thead>
         <tbody>
           {chans.map((c) => {
@@ -71,6 +72,7 @@ export function LineCheckPanel() {
             return (
               <tr key={c.id}>
                 <td className="lc-name"><span className="dot" style={{ background: c.color }} /> {c.id.slice(2)} {c.name}</td>
+                <td className="num lc-src">{c.inputMode === 'playback' ? 'Playback' : `IN ${(c.source.deviceChannel ?? 0) + 1}${c.stereo ? `/${(c.source.deviceChannelR ?? (c.source.deviceChannel ?? 0) + 1) + 1}` : ''}`}</td>
                 <td>
                   <input className="lc-target" type="number" step={0.5} value={c.lineCheckTargetDb ?? ''} placeholder="—" title="Where its loud parts should peak going into its plugins (dBFS after gain, as the meters read)"
                     onChange={(e) => s.updateChannel(c.id, { lineCheckTargetDb: e.target.value === '' ? undefined : Number(e.target.value) })} />
