@@ -1,12 +1,13 @@
-// Merge Intelligence Beta only: the Intelligence page. For now, the plugin list (staircase F2):
-// what is on each strip, what Merge proposes each plugin is for, and every parameter the plugin
-// reports. Read only: nothing on this page changes the mix.
+// Merge Intelligence Beta only: the Intelligence page. The balance mover (Watch / Ride: group
+// fader moves toward a Sound Profile from the Lab), then the plugin list (staircase F2): what is
+// on each strip, what Merge proposes each plugin is for, and every parameter it reports.
 
 import { useMemo, useState } from 'react';
 import { useConsole } from '../core/store';
 import { buildInventory, type Hint, type InventoryInsert } from '../intelligence/inventory';
 import { sendNative, useNative } from '../native/bridge';
 import { EMBEDDED } from '../native/embedded';
+import { BalancePanel } from './BalancePanel';
 
 const HINT_LABEL: Record<Hint, string> = { candidate: 'candidate', never: 'never', context: '', meter: 'meter (read only)' };
 const HINT_STYLE: Record<Hint, React.CSSProperties> = {
@@ -77,6 +78,7 @@ export function IntelligenceView() {
 
   return (
     <div className="page" style={{ display: 'flex', flexDirection: 'column' }}>
+      <BalancePanel />
       <div className="panel">
         <div className="panel-title">Intelligence · plugin list</div>
         <div className="hint">

@@ -98,6 +98,9 @@ export interface Channel {
   /** line check: the level this channel should reach going into its plugins (the 90th percentile
    *  of 400 ms RMS while it plays, after gain, dBFS), learned from an approved check or service */
   lineCheckTargetDb?: number;
+  /** Intelligence: the group this channel counts in (vocals, drums, bass, guitars, keys, synths),
+   *  or 'none'; missing = from the bus it feeds or its name */
+  intelGroup?: string;
 }
 
 export type DirectTap = 'input' | 'pre' | 'post';
@@ -379,6 +382,12 @@ export interface ConsoleState {
   pluginsBypassed?: boolean;
   /** line check running (session only): a key, OSC (/merge/linecheck), a scene or the panel turns it on */
   lineCheckOn?: boolean;
+  /** Intelligence: the Sound Profile from the Lab that the balance mover aims at (kept with the show) */
+  intelProfile?: import('../intelligence/balance').SoundProfile;
+  /** Intelligence: off, watch (shows the moves it would make) or ride (makes them) — session only */
+  intelMode?: 'off' | 'watch' | 'ride';
+  /** Intelligence: its own fader offsets (dB) per channel, on top of the faders and DCAs — session only */
+  intelOffsets?: Record<string, number>;
   /** the audio device this show was last run on: opening the show starts the engine on it again */
   audioDevice?: SavedAudioDevice;
   /** how line check listens: 'band' (every channel at once while the band plays) or 'single' (one source at a time) */

@@ -20,6 +20,7 @@ import { services } from '../core/services';
 import { addPeaks, getMedia } from '../audio/media';
 import { emptyShow, newId } from '../core/defaults';
 import { EMBEDDED, EMBEDDED_URL } from './embedded';
+import { parseProfile } from '../intelligence/balance';
 import type { ConsoleState, InsertSlot, SavedAudioDevice } from '../core/types';
 import type { LoudnessReading, MeterReading } from '../audio/engine';
 
@@ -177,6 +178,12 @@ const inputListeners = new Set<(levels: [number, number][]) => void>();
 export function onInputLevels(fn: (levels: [number, number][]) => void): () => void {
   inputListeners.add(fn);
   return () => inputListeners.delete(fn);
+}
+/** Intelligence: each channel's K-weighted power after its plugins, and the program's momentary loudness. */
+const kpowListeners = new Set<(kp: number[], progMom: number | null) => void>();
+export function onKPower(fn: (kp: number[], progMom: number | null) => void): () => void {
+  kpowListeners.add(fn);
+  return () => kpowListeners.delete(fn);
 }
 let loudness: LoudnessReading = { momentary: -Infinity, shortTerm: -Infinity, integrated: -Infinity, peak: [0, 0] };
 
@@ -488,6 +495,7 @@ function onMessage(m: any) {
       break;
     case 'meters': {
       if (m.in) for (const fn of inputListeners) fn(m.in as [number, number][]);
+      if (m.kp) for (const fn of kpowListeners) fn(m.kp as number[], m.loud?.[0] ?? null);
       const next = new Map<string, MeterReading>();
       (m.ch as [number, number, number?][]).forEach(([peak, gr, r], i) => next.set(`ch${i + 1}`, { peak, gr, peakR: r ?? peak }));
       (m.bus as [number, number][]).forEach(([l, r], i) => next.set(`bus${i + 1}`, { peak: l, peakR: r }));
@@ -543,6 +551,17 @@ function onMessage(m: any) {
       });
       break;
     }
+    case 'intel.opened':
+      if (m.text) {
+        try {
+          const profile = parseProfile(m.text);
+          useConsole.getState().update(() => ({ intelProfile: profile }));
+          useNative.setState({ notice: `Sound Profile loaded: ${profile.name}` });
+        } catch (err) {
+          useNative.setState({ notice: `${err instanceof Error ? err.message : err}` });
+        }
+      }
+      break;
     case 'intel.saved':
       useNative.setState({ notice: m.ok ? `Saved ${m.name}` : `Could not save ${m.name}` });
       break;

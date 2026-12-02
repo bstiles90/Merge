@@ -1627,3 +1627,14 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
    of MERGE to the right edge of the cards below */
 .splash-logo { display: flex; align-items: center; gap: 6px; } /* the letter spacing already leaves room after the E */
 .splash-logo::after { content: ''; flex: 1; height: 3px; border-radius: 2px; background: var(--accent, #0090ff); margin-top: 2px; }
+/* Intelligence: balance mover */
+.balance-panel .intel-mode { width: 210px; }
+.balance-table { width: auto; min-width: 640px; margin-top: 8px; }
+.balance-table th { text-align: left; padding: 4px 16px 4px 0; font-size: 11px; color: var(--text-secondary); }
+.balance-table td { padding: 3px 16px 3px 0; }
+.balance-table tr.dim td { opacity: 0.55; }
+.balance-members { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.balance-pairs { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.balance-pair { display: grid; grid-template-columns: 170px 110px 1fr 160px; gap: 10px; font-size: 12px; align-items: baseline; }
+.balance-assign { margin-top: 10px; }
+.balance-assign summary { cursor: pointer; font-size: 12px; color: var(--text-secondary); }

@@ -868,7 +868,7 @@ void Engine::handleMessage (int clientId, const juce::String& text)
     }
     else if (type == "osc.get") send (applyOsc(), clientId);
     else if (type.startsWith ("soak.")) handleSoakMessage (clientId, type, msg);
-    else if (type.startsWith ("show.") || type == "logic.open" || type == "media.import" || type == "media.check" || type == "media.relink" || type == "diag.save" || type == "intel.save") handleShowMessage (clientId, type, msg); // file dialogs
+    else if (type.startsWith ("show.") || type == "logic.open" || type == "media.import" || type == "media.check" || type == "media.relink" || type == "diag.save" || type == "intel.save" || type == "intel.open") handleShowMessage (clientId, type, msg); // file dialogs
     else if (type == "transport") handleTransport (clientId, msg);
     else if (type == "media.peaks")
     {
@@ -1205,6 +1205,18 @@ void Engine::handleShowMessage (int clientId, const juce::String& type, const ju
                               });
     }
 #if MERGE_INTELLIGENCE
+    else if (type == "intel.open")
+    {
+        // Intelligence Beta: a Sound Profile made in the Intelligence Lab (its workspaces live in
+        // Documents/Merge Intelligence Lab/<workspace>/profiles/<profile>/profile.json)
+        auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Merge Intelligence Lab");
+        chooser = std::make_unique<juce::FileChooser> ("Open a Sound Profile", dir.isDirectory() ? dir : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.json");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this, clientId] (const juce::FileChooser& fc) {
+                                  const auto f = fc.getResult();
+                                  if (f.existsAsFile()) send (obj ({ { "type", "intel.opened" }, { "text", f.loadFileAsString() }, { "name", f.getFileName() } }), clientId);
+                              });
+    }
     else if (type == "intel.save")
     {
         // Intelligence Beta: save a report the console made (e.g. the plugin list) where the engineer chooses
@@ -1494,12 +1506,17 @@ void Engine::timerCallback()
         }
     }
     if (ws.numClients() == 0 && ! extraSink) return;
-    juce::Array<juce::var> chans, buses, inputs;
+    juce::Array<juce::var> chans, buses, inputs, kpow;
+    bool anyK = false;
     for (int c = 0; c < kNumChannels; ++c)
     {
         // the source before gain, [peak, rms] (linear): line check sets each gain from these
         const auto [ipk, irms] = mix.takeInputStat (c);
         inputs.add (arr ({ round3 (ipk), juce::var (std::round ((double) irms * 1.0e5) / 1.0e5) }));
+        // Intelligence: K-weighted mean square after the plugins (-1 = not measured)
+        const float kp = mix.takeKPower (c);
+        anyK = anyK || kp >= 0;
+        kpow.add (kp >= 0 ? juce::var ((double) kp) : juce::var (-1));
         auto& m = mix.meters[(size_t) c];
         // [left / mono, gain reduction, right] (right differs only on stereo channels)
         chans.add (arr ({ round3 (m.l.exchange (0)), round3 (m.gr.load()), round3 (m.r.exchange (0)) }));
@@ -1515,6 +1532,7 @@ void Engine::timerCallback()
     send (obj ({ { "type", "meters" },
                  { "ch", chans },
                  { "in", inputs },
+                 { "kp", anyK ? juce::var (kpow) : juce::var() },
                  { "bus", buses },
                  { "main", arr ({ round3 (mm.l.exchange (0)), round3 (mm.r.exchange (0)) }) },
                  { "mon", arr ({ round3 (mon.l.exchange (0)), round3 (mon.r.exchange (0)) }) },

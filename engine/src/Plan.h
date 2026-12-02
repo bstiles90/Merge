@@ -120,6 +120,8 @@ struct MixPlan
     /** where channel meters read: 0 before gain (raw input), 1 after gain (before plugins),
         2 after plugins (before the fader), 3 after the fader */
     int meterPoint = 1;
+    /** Intelligence: measure each channel's K-weighted loudness after its plugins (off: no cost) */
+    bool kMeter = false;
     float monitorGain = 1;
     std::vector<OutputRoute> outputs;
     float talkbackGain = 0;

@@ -181,6 +181,7 @@ std::unique_ptr<MixPlan> parsePlan (const juce::var& json, double /*sampleRate*/
     plan->monitorSource = ms == "cue" ? -3 : ms.startsWith ("bus") ? busIndex (ms) : -2;
     plan->monitorGain = num (mon, "gain", 1);
     plan->meterPoint = juce::jlimit (0, 3, (int) num (json, "meterPoint", 1));
+    plan->kMeter = (bool) json["kMeter"];
 
     if (auto* outs = json["outputs"].getArray())
         for (auto& o : *outs)

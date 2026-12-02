@@ -159,6 +159,7 @@ export function buildMixPlan(s: ConsoleState) {
     },
     outputs: s.io.outputPatch,
     meterPoint: s.meterPoint ?? 1,
+    ...(s.intelMode && s.intelMode !== 'off' ? { kMeter: true } : {}),
   };
 }
 

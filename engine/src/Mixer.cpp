@@ -338,6 +338,19 @@ void Mixer::prepare (double sr, int block, int, int)
     chanBuf.setSize (kNumChannels * 2, maxBlock);
     directBuf.setSize (kNumChannels * 2, maxBlock);
     busTmp.setSize (2, maxBlock);
+    {
+        // K-weighting (BS.1770, as LoudnessMeter and the Lab), for the channels' loudness
+        double f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
+        double K = std::tan (juce::MathConstants<double>::pi * f0 / sr), Vh = std::pow (10.0, G / 20), Vb = std::pow (Vh, 0.4996667741545416);
+        double a0 = 1 + K / Q + K * K;
+        const double s[5] { (Vh + Vb * K / Q + K * K) / a0, 2 * (K * K - Vh) / a0, (Vh - Vb * K / Q + K * K) / a0, 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0 };
+        f0 = 38.13547087602444; Q = 0.5003270373238773; K = std::tan (juce::MathConstants<double>::pi * f0 / sr);
+        a0 = 1 + K / Q + K * K;
+        const double h[5] { 1, -2, 1, 2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0 };
+        std::copy (s, s + 5, kShelf);
+        std::copy (h, h + 5, kHp);
+        for (auto& c : ch) c.kz = {};
+    }
     directBuf.clear();
     tapBuf.setSize (kNumChannels * 2 * kMaxInserts, maxBlock);
     busBuf.setSize (kNumBuses * 2, maxBlock);
@@ -1414,6 +1427,31 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
             r.insert->process (xs, nch, n, k ? kp : nullptr, 2, kg, kd);
             latSoFar += r.insert->getLatency();
         }
+    }
+    if (plan->kMeter) // Intelligence: its loudness after the plugins (K-weighted power, summed over its sides)
+    {
+        double sq = 0;
+        for (int sd = 0; sd < nch; ++sd)
+        {
+            auto& z = st.kz[(size_t) sd];
+            const float* x = xs[sd];
+            for (int i = 0; i < n; ++i)
+            {
+                double v = x[i];
+                double y = kShelf[0] * v + z[0];
+                z[0] = kShelf[1] * v - kShelf[3] * y + z[1];
+                z[1] = kShelf[2] * v - kShelf[4] * y;
+                v = y;
+                y = kHp[0] * v + z[2];
+                z[2] = kHp[1] * v - kHp[3] * y + z[3];
+                z[3] = kHp[2] * v - kHp[4] * y;
+                sq += y * y;
+            }
+        }
+        auto& ks = kStats[(size_t) c];
+        float cur = ks.sumSq.load (std::memory_order_relaxed);
+        while (! ks.sumSq.compare_exchange_weak (cur, cur + (float) sq, std::memory_order_relaxed)) {}
+        ks.samples.fetch_add (n, std::memory_order_relaxed);
     }
     if (plan->isKey[(size_t) c]) // its signal after the rack keys a plugin elsewhere (sidechain)
         for (int sd = 0; sd < 2; ++sd) juce::FloatVectorOperations::copy (keyBuf.getWritePointer (c * 2 + sd), xs[stereo ? sd : 0], n);

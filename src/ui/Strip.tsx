@@ -629,8 +629,11 @@ export function Strip({ refr, index }: { refr: StripRef | null; index: number })
     meter = <><MeterScale height={faderH} /><Meter id={ch.id} height={faderH} stereo={!!ch.stereo} /></>;
     // LV1-style ghost cap: where the channel really sits once its DCAs are applied
     const dcaOff = ch.dcas.map((id) => s.dcas.find((d) => d.id === id)).filter((d) => d && d.faderDb !== 0);
-    const ghost = dcaOff.length ? channelEffectiveFaderDb(s, ch) : undefined;
-    const ghostTitle = dcaOff.length ? `With ${dcaOff.map((d) => `${d!.name} (${formatDb(d!.faderDb)} dB)`).join(', ')}: ${formatDb(ghost ?? -Infinity)} dB` : undefined;
+    const intel = s.intelOffsets?.[ch.id] ?? 0;
+    const ghost = dcaOff.length || Math.abs(intel) >= 0.05 ? channelEffectiveFaderDb(s, ch) : undefined;
+    const ghostTitle = ghost !== undefined
+      ? `With ${[...dcaOff.map((d) => `${d!.name} (${formatDb(d!.faderDb)} dB)`), ...(Math.abs(intel) >= 0.05 ? [`Intelligence (${formatDb(intel)} dB)`] : [])].join(', ')}: ${formatDb(ghost)} dB`
+      : undefined;
     fader = <Fader db={ch.faderDb} onChange={(db) => setStripFader(refr, db)} color={ch.color} height={faderH} ghostDb={ghost} ghostTitle={ghostTitle} />;
     dbText = formatDb(ch.faderDb);
     mute = (

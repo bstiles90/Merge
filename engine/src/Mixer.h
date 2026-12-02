@@ -82,6 +82,17 @@ public:
         for). Written by the strip's thread, read and reset by the message thread. */
     struct InputStat { std::atomic<float> sumSq { 0 }, peak { 0 }; std::atomic<int> samples { 0 }; };
     std::array<InputStat, kNumChannels> inputStats {};
+    /** Intelligence: each channel's K-weighted power after its plugins, before its fader (BS.1770
+        weighting, the Lab's measure), summed over its sides; only while the plan asks (kMeter) */
+    std::array<InputStat, kNumChannels> kStats {};
+    /** Read and reset a channel's K-weighted mean square (0 when not measured). */
+    float takeKPower (int c) noexcept
+    {
+        auto& s = kStats[(size_t) c];
+        const int n = s.samples.exchange (0, std::memory_order_relaxed);
+        const float sq = s.sumSq.exchange (0, std::memory_order_relaxed);
+        return n > 0 ? juce::jmax (0.0f, sq) / (float) n : -1.0f;
+    }
     /** Read and reset a channel's input stats: {peak, rms} (linear). */
     std::pair<float, float> takeInputStat (int c) noexcept
     {
@@ -284,6 +295,8 @@ private:
         std::array<std::array<Delay, kMaxInserts>, 2> tapPdc;
         Smooth post, main, panL, panR, cue;
         std::array<Smooth, kNumBuses> sends;
+        /** K-weighting filter state per side: shelf z1, z2, high-pass z1, z2 */
+        std::array<std::array<double, 4>, 2> kz {};
     };
     struct BusState
     {
@@ -412,6 +425,8 @@ private:
     // scratch (allocated in prepare)
     juce::AudioBuffer<float> chanBuf;   // 2 per channel strip: [2c] left / mono, [2c+1] right
     juce::AudioBuffer<float> directBuf; // 2 per channel: its direct out (only channels an output uses)
+    /** K-weighting coefficients (shelf, high-pass: b0 b1 b2 a1 a2) for this sample rate */
+    double kShelf[5] { 1, 0, 0, 0, 0 }, kHp[5] { 1, 0, 0, 0, 0 };
     juce::AudioBuffer<float> tapBuf;    // send taps, per channel: [(c * 2 + side) * kMaxInserts + k], k 0 = input
     juce::AudioBuffer<float> busBuf;    // 2 per bus: channel sends in, then the bus output
     juce::AudioBuffer<float> busFeed;   // 2 per bus: what other buses feed into it this block

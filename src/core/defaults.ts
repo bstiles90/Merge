@@ -239,6 +239,9 @@ export function defaultState(): ConsoleState {
     lineCheckOn: false,
     lineCheckStyle: 'band',
     audioDevice: undefined,
+    intelProfile: undefined,
+    intelMode: 'off',
+    intelOffsets: {},
     safeMode: false,
     locked: false,
   };

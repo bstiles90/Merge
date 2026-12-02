@@ -1470,6 +1470,24 @@ void testMeterPoints()
     const auto [ipk, irms] = m.takeInputStat (0);
     check (std::abs (ipk - 0.125f) < 0.002f && std::abs (irms - 0.0884f) < 0.002f, "line check reads each source before its gain (peak and rms, whatever the gain)",
            juce::String (ipk, 4) + " / " + juce::String (irms, 4));
+    // Intelligence measures each channel's loudness after its plugins, K-weighted (only when asked):
+    // a 1 kHz tone peaking at -18 dBFS (rms -21.07 dBFS) reads -21.07 LUFS (BS.1770's -0.691 offset
+    // cancels the K-weighting's gain at 1 kHz)
+    {
+        auto plan = tonePlan (1, "[]", "[]", 0.25f);
+        m.setPlan (parsePlan (plan, kSr, nullptr, nullptr));
+        render (m, 10, 10);
+        const float off = m.takeKPower (0);
+        plan.getDynamicObject()->setProperty ("kMeter", true);
+        m.setPlan (parsePlan (plan, kSr, nullptr, nullptr));
+        render (m, 20, 10);
+        m.takeKPower (0);
+        render (m, 50, 10);
+        const float kp = m.takeKPower (0);
+        const double lufs = -0.691 + 10.0 * std::log10 (juce::jmax (1.0e-12f, kp));
+        check (off < 0 && std::abs (lufs - (-21.07)) < 0.2, "Intelligence reads each channel's K-weighted loudness after its plugins (only when asked)",
+               juce::String (lufs, 2) + " LUFS (off: " + juce::String (off, 1) + ")");
+    }
 }
 
 /** Direct outs: an interface output taken straight from a channel, after gain / plugins / fader. */
