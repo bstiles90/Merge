@@ -64,6 +64,37 @@ static juce::PropertiesFile& engineSettings()
     return props;
 }
 
+/** Shows opened or saved lately (newest first, up to 12): the loading screen offers them. */
+static void addRecentShow (const juce::File& f)
+{
+    juce::StringArray list;
+    list.addLines (engineSettings().getValue ("recentShows"));
+    list.removeString (f.getFullPathName());
+    list.removeEmptyStrings();
+    list.insert (0, f.getFullPathName());
+    while (list.size() > 12) list.remove (list.size() - 1);
+    engineSettings().setValue ("recentShows", list.joinIntoString ("\n"));
+    engineSettings().saveIfNeeded();
+}
+
+static juce::var recentShows()
+{
+    juce::StringArray list;
+    list.addLines (engineSettings().getValue ("recentShows"));
+    juce::Array<juce::var> out;
+    for (const auto& p : list)
+    {
+        if (p.isEmpty() || ! juce::File::isAbsolutePath (p)) continue;
+        const juce::File f (p);
+        if (! f.existsAsFile()) continue; // moved or deleted: not offered
+        auto name = f.getFileName();
+        for (const char* ext : { ".merge.json", ".json" })
+            if (name.endsWithIgnoreCase (ext)) { name = name.dropLastCharacters ((int) strlen (ext)); break; }
+        out.add (obj ({ { "path", p }, { "name", name }, { "time", (double) f.getLastModificationTime().toMilliseconds() } }));
+    }
+    return out;
+}
+
 /** Cores that run audio reliably: on Apple Silicon every core that isn't an Efficiency core
     (Efficiency cores are slower and less predictable, as Ableton notes for Live; newer chips can
     have more than one fast tier, and all of them count); elsewhere the physical cores. */
@@ -1151,6 +1182,7 @@ void Engine::handleShowMessage (int clientId, const juce::String& type, const ju
         const juce::File f (msg["path"].toString());
         const bool ok = juce::File::isAbsolutePath (msg["path"].toString()) && f.getParentDirectory().isDirectory()
                         && writeAtomically (f, msg["text"].toString());
+        if (ok) addRecentShow (f);
         send (obj ({ { "type", "show.saved" }, { "ok", ok }, { "path", f.getFullPathName() } }), clientId);
     }
     else if (type == "show.loadAutosave")
@@ -1168,6 +1200,7 @@ void Engine::handleShowMessage (int clientId, const juce::String& type, const ju
                                   if (f == juce::File()) return;
                                   if (! f.getFileName().endsWithIgnoreCase (".json")) f = f.withFileExtension (".merge.json");
                                   const bool ok = writeAtomically (f, text);
+                                  if (ok) addRecentShow (f);
                                   send (obj ({ { "type", "show.saved" }, { "ok", ok }, { "path", f.getFullPathName() } }), clientId);
                               });
     }
@@ -1282,8 +1315,33 @@ void Engine::handleShowMessage (int clientId, const juce::String& type, const ju
                               [this, clientId] (const juce::FileChooser& fc) {
                                   const auto f = fc.getResult();
                                   if (! f.existsAsFile()) return;
+                                  addRecentShow (f);
                                   send (obj ({ { "type", "show.opened" }, { "text", f.loadFileAsString() }, { "path", f.getFullPathName() } }), clientId);
                               });
+    }
+    else if (type == "show.openPath")
+    {
+        // a show from the recent list (an existing .json file, by its full path)
+        const auto path = msg["path"].toString();
+        const juce::File f (juce::File::isAbsolutePath (path) ? path : juce::String());
+        if (f.existsAsFile() && f.getFileName().endsWithIgnoreCase (".json"))
+        {
+            addRecentShow (f);
+            send (obj ({ { "type", "show.opened" }, { "text", f.loadFileAsString() }, { "path", f.getFullPathName() } }), clientId);
+        }
+        else send (obj ({ { "type", "show.openFailed" }, { "path", path } }), clientId);
+    }
+    else if (type == "show.recent")
+    {
+        // the loading screen: recent shows, and the last session (the autosave) with its show's name
+        juce::var last;
+        if (autosave.existsAsFile())
+        {
+            const auto parsed = juce::JSON::parse (autosave.loadFileAsString());
+            last = obj ({ { "time", (double) autosave.getLastModificationTime().toMilliseconds() },
+                          { "name", parsed["show"]["showName"].toString() } });
+        }
+        send (obj ({ { "type", "show.recent" }, { "list", recentShows() }, { "last", last } }), clientId);
     }
 }
 

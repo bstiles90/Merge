@@ -1611,3 +1611,15 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .lc-table .lc-name { min-width: 150px; }
 .lc-style { width: 220px; margin-right: 6px; }
 .lc-style button { padding: 5px 6px; font-size: 12px; }
+/* the loading screen's show picker */
+.splash-box.picker { gap: 10px; }
+.pick-item { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 10px; text-align: left; padding: 9px 12px; border-radius: 8px; width: 100%; }
+.pick-name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-meta { color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
+.pick-last { border-color: var(--accent, #0090ff); }
+.pick-auto { grid-column: 1 / -1; font-size: 11px; color: var(--accent, #0090ff); }
+.pick-section { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-tertiary, #888); margin-top: 6px; }
+.pick-list { display: flex; flex-direction: column; gap: 4px; max-height: 42vh; overflow: auto; }
+.pick-actions { display: flex; gap: 8px; margin-top: 6px; }
+.splash-steps li.warn .splash-mark { color: #f5a524; }
+.splash-steps li.warn .splash-detail { color: #f5a524; }

@@ -238,6 +238,7 @@ export function defaultState(): ConsoleState {
     pluginsBypassed: false,
     lineCheckOn: false,
     lineCheckStyle: 'band',
+    audioDevice: undefined,
     safeMode: false,
     locked: false,
   };

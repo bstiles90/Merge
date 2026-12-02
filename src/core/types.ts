@@ -254,6 +254,15 @@ export interface MixSnapshot {
   muteGroups: MuteGroup[];
 }
 
+export interface SavedAudioDevice {
+  deviceType?: string;
+  inputDevice?: string;
+  outputDevice?: string;
+  sampleRate?: number;
+  bufferSize?: number;
+  masterClock?: string;
+}
+
 export interface Scene {
   id: string;
   name: string;
@@ -370,6 +379,8 @@ export interface ConsoleState {
   pluginsBypassed?: boolean;
   /** line check running (session only): a key, OSC (/merge/linecheck), a scene or the panel turns it on */
   lineCheckOn?: boolean;
+  /** the audio device this show was last run on: opening the show starts the engine on it again */
+  audioDevice?: SavedAudioDevice;
   /** how line check listens: 'band' (every channel at once while the band plays) or 'single' (one source at a time) */
   lineCheckStyle?: 'band' | 'single';
   /** safe mode: no plugins loaded at all; the show keeps them and their settings (session only) */

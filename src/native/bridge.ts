@@ -18,9 +18,9 @@ import { attachNative, nativeDevices, nativeNetStatus, receiveMidi, receiveSurfa
 import { takesToClips, type AudioFileInfo } from '../core/multitrack';
 import { services } from '../core/services';
 import { addPeaks, getMedia } from '../audio/media';
-import { newId } from '../core/defaults';
+import { defaultState, newId } from '../core/defaults';
 import { EMBEDDED, EMBEDDED_URL } from './embedded';
-import type { ConsoleState, InsertSlot } from '../core/types';
+import type { ConsoleState, InsertSlot, SavedAudioDevice } from '../core/types';
 import type { LoudnessReading, MeterReading } from '../audio/engine';
 
 export const DEFAULT_ENGINE_URL = 'ws://127.0.0.1:18620';
@@ -144,8 +144,12 @@ interface NativeState {
   stalled?: { slotId: string; plugin: string; strip: string };
   /** sequential plugin loading in progress */
   pluginLoad?: { done: number; total: number; name: string; strip: string };
-  /** the loading screen (app start, a show opened): until the engine, the show and its plugins are ready */
-  splash?: { showReady: boolean };
+  /** the loading screen: at app start it first offers the shows to open ('pick'), then shows the
+   *  chosen show coming up: its audio device, its plugins, its audio files ('load') */
+  splash?: { phase: 'pick' | 'load'; showReady: boolean; wantedDevice?: string; media?: 'checking' | 'done' | 'none' };
+  /** shows opened or saved lately, and the last session (the loading screen offers them) */
+  recentShows?: { path: string; name: string; time: number }[];
+  lastSession?: { time: number; name: string } | null;
   /** plugin GUI currently docked in the Merge window */
   docked?: { slotId: string; name: string; width: number; height: number } | null;
   /** the engine can't dock plugin GUIs (e.g. Linux): show parameters instead */
@@ -160,7 +164,7 @@ export const useNative = create<NativeState>(() => ({
   pdc: 0,
   inserts: {},
   // the app starts on the loading screen; a browser preview doesn't
-  splash: EMBEDDED ? { showReady: false } : undefined,
+  splash: EMBEDDED ? { phase: 'pick', showReady: false } : undefined,
 }));
 
 let ws: WebSocket | null = null;
@@ -438,6 +442,21 @@ function onMessage(m: any) {
       break;
     case 'device':
       useNative.setState({ device: m });
+      // the open show remembers the device it runs on (opening it again starts the engine on it):
+      // when the engineer picks one, or the show has none yet. Never a fallback (the show's own
+      // interface missing today must not replace it)
+      if (EMBEDDED && autosaveReady && !m.virtual && (userChoseDevice || !useConsole.getState().audioDevice)) {
+        userChoseDevice = false;
+        const dev: SavedAudioDevice = { deviceType: m.deviceType, inputDevice: m.inputDevice, outputDevice: m.outputDevice, sampleRate: m.sampleRate, bufferSize: m.bufferSize, masterClock: m.masterClock || undefined };
+        if (JSON.stringify(dev) !== JSON.stringify(useConsole.getState().audioDevice ?? null)) withoutHistory(() => useConsole.getState().update(() => ({ audioDevice: dev })));
+      }
+      break;
+    case 'show.recent':
+      useNative.setState({ recentShows: Array.isArray(m.list) ? m.list : [], lastSession: m.last && typeof m.last === 'object' ? m.last : null });
+      break;
+    case 'show.openFailed':
+      useNative.setState({ notice: `Couldn't open ${String(m.path).split(/[\\/]/).pop()}: it was moved or deleted` });
+      sendNative({ type: 'show.recent' });
       break;
     case 'plugins': {
       const tp = performance.now();
@@ -546,7 +565,9 @@ function onMessage(m: any) {
       if (!autosaveReady) {
         if (m.text) {
           try {
-            useConsole.getState().loadShow(withCrashedPluginOff(parseShow(m.text)));
+            const show = withCrashedPluginOff(parseShow(m.text));
+            applyShowDevice(show);
+            useConsole.getState().loadShow(show);
             uiLog(`restored show "${useConsole.getState().showName}"`);
             afterShowOpened();
           } catch (err) {
@@ -554,7 +575,7 @@ function onMessage(m: any) {
             uiLog(`could not restore the last show: ${err}`);
           }
         } else uiLog('no saved show found: starting with the default show');
-        if (useNative.getState().splash) useNative.setState({ splash: { showReady: true } });
+        if (useNative.getState().splash) useNative.setState((st) => ({ splash: { ...(st.splash ?? { media: 'none' as const }), phase: 'load', showReady: true } }));
         autosaveReady = true;
         applyCrashedPlugin(true);
       }
@@ -690,6 +711,7 @@ function onMessage(m: any) {
         uiLog(`relinked ${Object.keys(moved).length} audio file(s)`);
       }
       const missing: string[] = Array.isArray(m.missing) ? m.missing : [];
+      if (useNative.getState().splash) useNative.setState((st) => ({ splash: st.splash && { ...st.splash, media: 'done' } }));
       useNative.setState({
         missingMedia: missing.length ? missing : undefined,
         ...(Object.keys(moved).length && !missing.length ? { notice: `Found ${Object.keys(moved).length} moved audio file${Object.keys(moved).length > 1 ? 's' : ''}` } : {}),
@@ -704,7 +726,10 @@ function onMessage(m: any) {
       break;
     case 'show.opened':
       try {
-        useConsole.getState().loadShow(parseShow(m.text));
+        const show = parseShow(m.text);
+        // its audio device first, so its plugins are prepared once, at the right rate
+        applyShowDevice(show);
+        useConsole.getState().loadShow(show);
         // a backup opens untitled: Save asks where, so it never overwrites the show it came from by surprise
         useNative.setState(
           m.backup
@@ -712,6 +737,11 @@ function onMessage(m: any) {
             : { showPath: m.path, notice: `Opened ${String(m.path).split(/[\\/]/).pop()}` },
         );
         afterShowOpened();
+        // opened from the loading screen at app start: autosaving begins now
+        if (!autosaveReady) {
+          autosaveReady = true;
+          applyCrashedPlugin(true);
+        }
       } catch (err) {
         useNative.setState({ notice: `Could not open show: ${err}` });
       }
@@ -780,7 +810,8 @@ export function connectNative(url = useNative.getState().url): Promise<void> {
       startTracing();
       uiLog(`connected (${since()})`);
       useNative.setState({ status: 'connected' });
-      if (EMBEDDED && !autosaveReady) sendNative({ type: 'show.loadAutosave' });
+      // app start: the loading screen offers the shows to open (it opens the chosen one)
+      if (EMBEDDED && !autosaveReady) sendNative({ type: 'show.recent' });
       if (EMBEDDED) {
         // strip presets live in the app's library file (the web view's storage isn't kept reliably)
         setPresetStorage((text) => sendNative({ type: 'show.presets.save', text }));
@@ -866,12 +897,52 @@ export function disconnectNative() {
 }
 
 // ---- a show opened on another computer: its audio files and plugins -------------
+/** Opening a show: start the engine on the audio device it was last run on (if that's not the
+ *  one running now). Sent before the show's plan, so its plugins load at that device's rate. */
+function applyShowDevice(show: ConsoleState) {
+  const want = show.audioDevice;
+  if (!EMBEDDED || !want?.outputDevice) return;
+  const cur = useNative.getState().device;
+  const same = cur && !cur.virtual && cur.deviceType === want.deviceType && cur.inputDevice === want.inputDevice && cur.outputDevice === want.outputDevice
+    && cur.sampleRate === want.sampleRate && cur.bufferSize === want.bufferSize && (cur.masterClock || undefined) === (want.masterClock || undefined);
+  useNative.setState((st) => ({ splash: st.splash && { ...st.splash, wantedDevice: want.outputDevice } }));
+  if (same) return;
+  uiLog(`show's audio device: ${want.inputDevice ?? '-'} -> ${want.outputDevice} at ${want.sampleRate} Hz / ${want.bufferSize}`);
+  sendNative({ type: 'device.set', ...want });
+}
+
+/** The engineer changed the audio device (settings): the open show remembers the new one. */
+let userChoseDevice = false;
+export function noteUserDeviceChange() {
+  userChoseDevice = true;
+}
+
+/** The loading screen's choices at app start. */
+export function openLastSession() {
+  sendNative({ type: 'show.loadAutosave' });
+}
+export function openRecentShow(path: string) {
+  sendNative({ type: 'show.openPath', path });
+}
+export function openShowDialog() {
+  sendNative({ type: 'show.open' });
+}
+export function startNewShow() {
+  useConsole.getState().loadShow(defaultState());
+  useNative.setState({ showPath: undefined });
+  afterShowOpened();
+  if (!autosaveReady) {
+    autosaveReady = true;
+    applyCrashedPlugin(true);
+  }
+}
+
 function afterShowOpened() {
   missingSlots.clear();
-  // the loading screen while the show's plugins load (app start, or a show opened later)
-  if (EMBEDDED) useNative.setState({ splash: { showReady: true } });
-  useNative.setState({ missingMedia: undefined, missingPlugins: undefined });
   const files = clipFiles(useConsole.getState());
+  // the loading screen while the show comes up (app start, or a show opened later)
+  if (EMBEDDED) useNative.setState((st) => ({ splash: { phase: 'load', showReady: true, wantedDevice: st.splash?.wantedDevice, media: files.length ? 'checking' : 'none' } }));
+  useNative.setState({ missingMedia: undefined, missingPlugins: undefined });
   if (files.length) sendNative({ type: 'media.check', files, showPath: useNative.getState().showPath });
   reportMissingPlugins();
 }

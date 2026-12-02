@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from 'react';
 import { listPlugins, onPluginsChange, pluginsVersion } from '../core/plugins';
-import { connectNative, disconnectNative, sendNative, useNative } from '../native/bridge';
+import { connectNative, disconnectNative, noteUserDeviceChange, sendNative, useNative } from '../native/bridge';
 import { getEngine } from '../audio/engine';
 import { describeThroughput, throughLatency } from '../core/latency';
 import { useConsole } from '../core/store';
@@ -35,7 +35,10 @@ export function NativePanel() {
   const mainDelayMs = useConsole((s) => s.main.delayMs);
   const through = d ? throughLatency(d.latencyMs, n.pdc, d.sampleRate, mainDelayMs) : undefined;
   const type = d?.types.find((t) => t.name === d.deviceType) ?? d?.types[0];
-  const setDevice = (patch: object) => sendNative({ type: 'device.set', deviceType: d?.deviceType ?? type?.name, ...patch });
+  const setDevice = (patch: object) => {
+    noteUserDeviceChange(); // the open show remembers the device the engineer chose
+    sendNative({ type: 'device.set', deviceType: d?.deviceType ?? type?.name, ...patch });
+  };
 
   return (
     <div className="panel native">

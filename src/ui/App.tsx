@@ -17,7 +17,7 @@ import type { InsertSlot } from '../core/types';
 import { setSlotOffline } from '../core/pluginOff';
 import { SoakChip, SoakDialog } from './SoakPanel';
 import { canRedo, canUndo, installHistory, onHistoryChange, redo, undo } from '../core/history';
-import { relinkMedia, saveDiagnostics, sendNative, startEmbedded, useNative, type NativePerf } from '../native/bridge';
+import { relinkMedia, saveDiagnostics, sendNative, startEmbedded, useNative, type NativePerf, noteUserDeviceChange } from '../native/bridge';
 import { EMBEDDED } from '../native/embedded';
 import { MultitrackImport } from './MultitrackImport';
 import { IntelligenceView } from './IntelligenceView';
@@ -111,7 +111,10 @@ function EngineMenu({ onAudioSettings }: { onAudioSettings: () => void }) {
   const chip = usePerfChip(on ? native.perf : undefined);
   const rates = d?.sampleRates?.length ? d.sampleRates : d ? [d.sampleRate] : [];
   const fmtRate = (r: number) => (r % 1000 ? `${(r / 1000).toFixed(1)}k` : `${r / 1000}k`);
-  const set = (patch: object) => sendNative({ type: 'device.set', deviceType: d?.deviceType, ...patch });
+  const set = (patch: object) => {
+    noteUserDeviceChange(); // the open show remembers the device the engineer chose
+    sendNative({ type: 'device.set', deviceType: d?.deviceType, ...patch });
+  };
   return (
     <div className="engine-wrap" ref={ref}>
       {EMBEDDED ? (
