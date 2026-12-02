@@ -1623,3 +1623,7 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .pick-actions { display: flex; gap: 8px; margin-top: 6px; }
 .splash-steps li.warn .splash-mark { color: #f5a524; }
 .splash-steps li.warn .splash-detail { color: #f5a524; }
+/* the wordmark carries the accent line the workspace selector uses (LIVE / RECORD): from the end
+   of MERGE to the right edge of the cards below */
+.splash-logo { display: flex; align-items: center; gap: 6px; } /* the letter spacing already leaves room after the E */
+.splash-logo::after { content: ''; flex: 1; height: 3px; border-radius: 2px; background: var(--accent, #0090ff); margin-top: 2px; }
