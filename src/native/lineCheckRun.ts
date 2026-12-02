@@ -51,7 +51,7 @@ function onFrame(levels: [number, number][]) {
 
 function run(mode: 'check' | 'learn') {
   halt();
-  lc = new LineCheck(mode);
+  lc = new LineCheck(mode, { style: useConsole.getState().lineCheckStyle ?? 'band' });
   lastAt = 0;
   lastProgress = performance.now();
   unsubscribe = onInputLevels(onFrame);

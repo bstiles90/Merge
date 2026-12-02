@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LineCheck, NEEDED_WINDOWS, type LcChannelInfo } from './lineCheck';
+import { BAND_WINDOWS, LineCheck, NEEDED_WINDOWS, type LcChannelInfo } from './lineCheck';
 
 const lin = (db: number) => Math.pow(10, db / 20);
 /** feed `seconds` of frames (33 ms) where each channel peaks at the given level (dBFS, before
@@ -48,9 +48,9 @@ describe('line check', () => {
     const lc = new LineCheck('check');
     const hot = feed(lc, 10, { ch1: 0.5, ch2: -80 }, chans()); // peaks over -1 dBFS before gain
     expect(hot[0].hot).toBe(true);
-    const quiet = feed(lc, 10, { ch1: -110, ch2: -55 }, chans(), 3); // needs +35 dB: the preamp is low
+    const quiet = feed(lc, 10, { ch1: -110, ch2: -52 }, chans(), 2); // needs +32 dB: the preamp is low
     expect(quiet[0]).toMatchObject({ id: 'ch2', quiet: true });
-    expect(quiet[0].gainDb).toBeCloseTo(35, 0);
+    expect(quiet[0].gainDb).toBeCloseTo(32, 0);
   });
 
   it('a channel can be checked again', () => {
@@ -90,5 +90,39 @@ describe('line check', () => {
     const d = feed(lc, 10, { ch1: -30 }, c);
     expect(d[0].limited).toBe(true);
     expect(d[0].gainDb).toBeCloseTo(5, 0);
+  });
+
+  it('full band: every channel sets itself at once while the band plays (keys no longer wait their turn)', () => {
+    const lc = new LineCheck('check', { style: 'band' });
+    const c: LcChannelInfo[] = [
+      { id: 'ch1', gainDb: 0, targetDb: -12 }, // keys DI
+      { id: 'ch2', gainDb: 0, targetDb: -10 }, // vocal
+      { id: 'ch3', gainDb: 0, targetDb: -12 }, // bass DI
+    ];
+    // everyone plays together for 23 s: keys peak -20, vocal -30, bass -18
+    const done = feed(lc, 23, { ch1: -20, ch2: -30, ch3: -18 }, c);
+    expect(done.map((d) => d.id).sort()).toEqual(['ch1', 'ch2', 'ch3']);
+    const g = Object.fromEntries(done.map((d) => [d.id, d.gainDb]));
+    expect(g.ch1).toBeCloseTo(8, 0);
+    expect(g.ch2).toBeCloseTo(20, 0);
+    expect(g.ch3).toBeCloseTo(6, 0);
+  });
+
+  it('full band: a vocal mic is set from its singing, not the bleed between phrases', () => {
+    const lc = new LineCheck('check', { style: 'band' });
+    const c: LcChannelInfo[] = [{ id: 'ch2', gainDb: 0, targetDb: -10 }];
+    // between phrases the mic hears bleed peaking at -45; the singing peaks at -28 (a quarter of the time)
+    const done: ReturnType<LineCheck['addFrame']> = [];
+    for (let i = 0; i < 40 && !done.length; i++) {
+      done.push(...feed(lc, 1.2, { ch2: -45 }, c, 6));
+      done.push(...feed(lc, 0.4, { ch2: -28 }, c, 15));
+    }
+    expect(done.length).toBe(1);
+    expect(done[0].gainDb).toBeCloseTo(18, 0);
+  });
+
+  it('full band needs about 20 s of a channel playing; one at a time about 8 s', () => {
+    expect(BAND_WINDOWS * 0.4).toBe(20);
+    expect(NEEDED_WINDOWS * 0.4).toBe(8);
   });
 });

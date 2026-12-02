@@ -370,6 +370,8 @@ export interface ConsoleState {
   pluginsBypassed?: boolean;
   /** line check running (session only): a key, OSC (/merge/linecheck), a scene or the panel turns it on */
   lineCheckOn?: boolean;
+  /** how line check listens: 'band' (every channel at once while the band plays) or 'single' (one source at a time) */
+  lineCheckStyle?: 'band' | 'single';
   /** safe mode: no plugins loaded at all; the show keeps them and their settings (session only) */
   safeMode?: boolean;
   /** console lock: the screen, keys, MIDI and surfaces do nothing until unlocked (session only) */

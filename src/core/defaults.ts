@@ -237,6 +237,7 @@ export function defaultState(): ConsoleState {
     showUnusedChannels: false,
     pluginsBypassed: false,
     lineCheckOn: false,
+    lineCheckStyle: 'band',
     safeMode: false,
     locked: false,
   };

@@ -1609,3 +1609,5 @@ tr.all-safe .sf-cell:not(.all) { opacity: 0.55; cursor: default; }
 .lc-table th { text-align: left; padding: 4px 18px 4px 0; font-size: 11px; color: var(--text-secondary); font-weight: 600; }
 .lc-table td { padding: 3px 18px 3px 0; text-align: left; }
 .lc-table .lc-name { min-width: 150px; }
+.lc-style { width: 220px; margin-right: 6px; }
+.lc-style button { padding: 5px 6px; font-size: 12px; }

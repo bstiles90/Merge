@@ -26,11 +26,16 @@ export function LineCheckPanel() {
       </div>
       <p className="hint">
         Sets each channel's gain so its source reaches its plugins at the level they were built for, whatever the preamps were set to this week.
-        Check sources <b>one at a time</b>: each channel listens for about 8 seconds of its source, sets its gain and is done. Scenes never recall gain, so it stays as set.
+        <b>Full band</b>: every channel listens at once while the band plays and people sing; each sets its gain after about 20 seconds of playing (toms and overheads, mostly bleed, are worth a check on their own).
+        <b>One at a time</b>: check sources one by one; each channel sets itself after about 8 seconds. Scenes never recall gain, so it stays as set.
         With no one at the computer, start it remotely: OSC <code>/merge/linecheck 1</code> (or <code>/merge/cue</code> to a scene with “Starts line check”), or a user key set to <i>Line check</i> (Stream Deck, MIDI, control surface).
         It stops by itself when another scene is recalled, or after 10 minutes with no channel checked, so it never runs into the service.
       </p>
       <div className="row wrap lc-actions">
+        <span className="seg lc-style" title="How line check listens (a key or OSC start uses this too)">
+          <button className={(s.lineCheckStyle ?? 'band') === 'band' ? 'on' : ''} disabled={lcs.mode === 'check'} onClick={() => s.update(() => ({ lineCheckStyle: 'band' }))}>Full band</button>
+          <button className={s.lineCheckStyle === 'single' ? 'on' : ''} disabled={lcs.mode === 'check'} onClick={() => s.update(() => ({ lineCheckStyle: 'single' }))}>One at a time</button>
+        </span>
         {lcs.mode === null && (
           <>
             <button className="primary" disabled={!connected || !withTarget} onClick={() => { setSaved(null); setLineCheck(true); }} title={withTarget ? 'Start listening: check sources one at a time' : 'Learn targets first'}>
@@ -44,7 +49,7 @@ export function LineCheckPanel() {
         )}
         {lcs.mode === 'check' && (
           <>
-            <span className="lc-live">● Checking: play each source on its own</span>
+            <span className="lc-live">● Checking: {(s.lineCheckStyle ?? 'band') === 'band' ? 'the band plays and people sing; every channel listens at once' : 'play each source on its own'}</span>
             <button onClick={() => setLineCheck(false)}>Stop</button>
           </>
         )}
@@ -90,7 +95,7 @@ function StatusText({ st, mode, target }: { st: ReturnType<typeof lineCheckStatu
   }
   if (st.status === 'noTarget') return <span className="hint">No target (learn one)</span>;
   if (st.status === 'waiting') return <span className="hint">Waiting for it</span>;
-  if (st.status === 'listening') return <Progress n={st.windows} label="Listening" />;
+  if (st.status === 'listening') return <Progress n={st.windows} needed={st.needed} label="Listening" />;
   return (
     <span className={st.hot || st.quiet || st.limited ? 'lc-warn' : 'lc-ok'}>
       ✓ Gain set to {fmt(st.gainDb)} dB
@@ -101,9 +106,9 @@ function StatusText({ st, mode, target }: { st: ReturnType<typeof lineCheckStatu
   );
 }
 
-const Progress = ({ n, label }: { n: number; label: string }) => (
-  <span className="lc-progress" title={`${Math.round((n * 0.4) * 10) / 10} s of ${NEEDED_WINDOWS * 0.4} s heard`}>
-    <span className="lc-bar"><span style={{ width: `${Math.min(100, (100 * n) / NEEDED_WINDOWS)}%` }} /></span>
+const Progress = ({ n, label, needed = NEEDED_WINDOWS }: { n: number; label: string; needed?: number }) => (
+  <span className="lc-progress" title={`${Math.round((n * 0.4) * 10) / 10} s of ${needed * 0.4} s heard`}>
+    <span className="lc-bar"><span style={{ width: `${Math.min(100, (100 * n) / needed)}%` }} /></span>
     {label}
   </span>
 );

@@ -10,6 +10,11 @@
 // transient doesn't decide it) and the channel is done. Targets are peak levels, the same as the
 // meters show; and no gain is set that would take the loudest peak heard above -1 dBFS.
 //
+// Full band: every channel listens at once (the band plays and people sing). Each channel counts
+// every moment it has signal and sets its gain from the top of its range (the 95th percentile of
+// its peaks: stretches where it only carries bleed sit lower), after 20 s of signal. Close mics,
+// DIs and playback come out well; toms and overheads, mostly bleed, are worth checking on their own.
+//
 // Learn: the targets come from a check or a service that was gained right: while it plays (a
 // virtual-soundcheck recording, or live), each channel's peaks after gain are collected while it
 // plays, and their 90th percentile becomes the target.
@@ -17,6 +22,11 @@
 export const WINDOW_MS = 400;
 /** 400 ms windows of a source playing before a channel is done (8 s) */
 export const NEEDED_WINDOWS = 20;
+/** full band: windows of signal before a channel is done (20 s) */
+export const BAND_WINDOWS = 50;
+/** checking: a source must be at least this loud (average, before gain) to count; room noise and
+ *  stage wash on an idle mic sit below it, so they're never taken for the source being checked */
+export const CHECK_SIGNAL_DB = -55;
 /** how far ahead of every other channel the one being checked must be */
 export const MARGIN_DB = 6;
 /** below this (before gain) nothing is playing */
@@ -86,6 +96,8 @@ export interface LcChannelState {
   limited?: boolean;
   /** learn: the target learned so far (dBFS after gain) */
   learnedDb?: number;
+  /** windows it needs before it's done (for the progress bar) */
+  needed?: number;
 }
 
 interface Acc { sq: number; pk: number }
@@ -97,7 +109,11 @@ export class LineCheck {
   private acc = new Map<string, Acc>();
   private per = new Map<string, Per>();
   private ms = 0;
-  constructor(readonly mode: 'check' | 'learn') {}
+  /** check style: 'band' (every channel at once, the band playing) or 'single' (one source at a time) */
+  readonly style: 'band' | 'single';
+  constructor(readonly mode: 'check' | 'learn', opts: { style?: 'band' | 'single' } = {}) {
+    this.style = opts.style ?? 'single';
+  }
 
   private state(id: string): Per {
     let p = this.per.get(id);
@@ -125,13 +141,48 @@ export class LineCheck {
     for (const [id, a] of this.acc) win.set(id, { db: 10 * Math.log10(Math.max(1e-30, a.sq / this.ms)), pk: toDb(a.pk) });
     this.acc.clear();
     this.ms = 0;
-    return this.mode === 'check' ? this.checkWindow(win, channels) : (this.learnWindow(win, channels), []);
+    if (this.mode === 'learn') return this.learnWindow(win, channels), [];
+    return this.style === 'band' ? this.bandWindow(win, channels) : this.checkWindow(win, channels);
+  }
+
+  /** a channel's quiet level, rising slowly (so a source that starts loud gets one once it pauses) */
+  private trackFloor(p: Per, db: number) {
+    p.floor = Math.min(isFinite(p.floor) ? p.floor + 0.05 : db, db);
+  }
+
+  /** set the gain from what was heard: loud parts (quantile q of its peaks) on the target, and
+   *  the loudest peak never over the ceiling */
+  private finish(c: LcChannelInfo, p: Per, q: number): LcDone {
+    const levelDb = p.hist.quantile(q);
+    const want = c.targetDb! - levelDb;
+    const ceiling = PEAK_CEILING_DB - p.peak;
+    const limited = want > ceiling + 0.05;
+    const quiet = want > LOW_PREAMP_GAIN_DB;
+    const gainDb = Math.round(Math.max(GAIN_MIN_DB, Math.min(GAIN_MAX_DB, want, ceiling)) * 10) / 10;
+    const hot = p.peak >= CLIP_DB;
+    p.done = { levelDb, gainDb, hot, quiet, limited };
+    return { id: c.id, gainDb, levelDb, hot, quiet, limited };
+  }
+
+  private bandWindow(win: Map<string, { db: number; pk: number }>, channels: LcChannelInfo[]): LcDone[] {
+    const out: LcDone[] = [];
+    for (const c of channels) {
+      if (c.targetDb === undefined) continue;
+      const w = win.get(c.id);
+      if (!w || !(w.db > CHECK_SIGNAL_DB)) continue;
+      const p = this.state(c.id);
+      if (p.done) continue;
+      p.hist.add(w.pk);
+      p.peak = Math.max(p.peak, w.pk);
+      if (p.hist.count >= BAND_WINDOWS) out.push(this.finish(c, p, 0.95));
+    }
+    return out;
   }
 
   private checkWindow(win: Map<string, { db: number; pk: number }>, channels: LcChannelInfo[]): LcDone[] {
     // each channel's lead over its own expected level: the one being checked is far ahead
     const scored = channels
-      .filter((c) => c.targetDb !== undefined && (win.get(c.id)?.db ?? -Infinity) > MIN_SIGNAL_DB)
+      .filter((c) => c.targetDb !== undefined && (win.get(c.id)?.db ?? -Infinity) > CHECK_SIGNAL_DB)
       .map((c) => ({ c, w: win.get(c.id)!, score: win.get(c.id)!.pk - (c.targetDb! - c.gainDb) }))
       .sort((a, b) => b.score - a.score);
     if (!scored.length) return [];
@@ -141,16 +192,7 @@ export class LineCheck {
     p.hist.add(best.w.pk);
     p.peak = Math.max(p.peak, best.w.pk);
     if (p.hist.count < NEEDED_WINDOWS) return [];
-    const levelDb = p.hist.quantile(0.9);
-    const want = best.c.targetDb! - levelDb;
-    // never past the ceiling with the loudest peak it heard
-    const ceiling = PEAK_CEILING_DB - p.peak;
-    const limited = want > ceiling + 0.05;
-    const quiet = want > LOW_PREAMP_GAIN_DB;
-    const gainDb = Math.round(Math.max(GAIN_MIN_DB, Math.min(GAIN_MAX_DB, want, ceiling)) * 10) / 10;
-    const hot = p.peak >= CLIP_DB;
-    p.done = { levelDb, gainDb, hot, quiet, limited };
-    return [{ id: best.c.id, gainDb, levelDb, hot, quiet, limited }];
+    return [this.finish(best.c, p, 0.9)];
   }
 
   private learnWindow(win: Map<string, { db: number; pk: number }>, channels: LcChannelInfo[]) {
@@ -159,7 +201,7 @@ export class LineCheck {
       if (!w || !isFinite(w.db)) continue;
       const p = this.state(c.id);
       // a slowly rising noise floor: playing = well above it (and above the silence line)
-      p.floor = Math.min(isFinite(p.floor) ? p.floor + 0.05 : w.db, w.db);
+      this.trackFloor(p, w.db);
       if (w.db > MIN_SIGNAL_DB && w.db > p.floor + 20) {
         p.hist.add(w.pk + c.gainDb); // its peaks after gain
         p.peak = Math.max(p.peak, w.pk);
@@ -172,11 +214,12 @@ export class LineCheck {
     const p = this.per.get(c.id);
     const windows = p?.hist.count ?? 0;
     const peakDb = p?.peak ?? -Infinity;
+    const needed = this.style === 'band' && this.mode === 'check' ? BAND_WINDOWS : NEEDED_WINDOWS;
     if (this.mode === 'learn') {
       return { status: windows >= NEEDED_WINDOWS ? 'done' : windows ? 'listening' : 'waiting', windows, peakDb, ...(windows >= NEEDED_WINDOWS ? { learnedDb: Math.round(p!.hist.quantile(0.9) * 10) / 10 } : {}) };
     }
     if (c.targetDb === undefined) return { status: 'noTarget', windows, peakDb };
     if (p?.done) return { status: 'done', windows, peakDb, ...p.done };
-    return { status: windows ? 'listening' : 'waiting', windows, peakDb };
+    return { status: windows ? 'listening' : 'waiting', windows, peakDb, needed };
   }
 }
