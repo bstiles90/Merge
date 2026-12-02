@@ -18,7 +18,7 @@ import { attachNative, nativeDevices, nativeNetStatus, receiveMidi, receiveSurfa
 import { takesToClips, type AudioFileInfo } from '../core/multitrack';
 import { services } from '../core/services';
 import { addPeaks, getMedia } from '../audio/media';
-import { defaultState, newId } from '../core/defaults';
+import { emptyShow, newId } from '../core/defaults';
 import { EMBEDDED, EMBEDDED_URL } from './embedded';
 import type { ConsoleState, InsertSlot, SavedAudioDevice } from '../core/types';
 import type { LoudnessReading, MeterReading } from '../audio/engine';
@@ -329,6 +329,9 @@ export function askPeaks(st: ConsoleState) {
 }
 
 function schedulePlan() {
+  // the app's loading screen: no show is chosen yet, so nothing plays (the console's built-in demo
+  // show has test sources: noise, tone, speech)
+  if (EMBEDDED && !autosaveReady) return;
   if (planTimer) return;
   planTimer = setTimeout(() => {
     planTimer = null;
@@ -928,7 +931,7 @@ export function openShowDialog() {
   sendNative({ type: 'show.open' });
 }
 export function startNewShow() {
-  useConsole.getState().loadShow(defaultState());
+  useConsole.getState().loadShow(emptyShow());
   useNative.setState({ showPath: undefined });
   afterShowOpened();
   if (!autosaveReady) {

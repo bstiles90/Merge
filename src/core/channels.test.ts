@@ -113,3 +113,18 @@ describe('line check switch', () => {
     expect(parseShow(serializeShow(s)).lineCheckOn).toBe(false);
   });
 });
+
+describe('new show', () => {
+  it('is empty: no channel has a source (no test noise, tone or speech), no buses, no links', async () => {
+    const { emptyShow } = await import('./defaults');
+    const { buildMixPlan } = await import('./plan');
+    const s = emptyShow();
+    expect(s.channels.length).toBe(64);
+    expect(s.channels.every((c) => c.source.kind === 'none' && !c.inserts.length)).toBe(true);
+    expect(buildMixPlan(s).channels.every((c) => c.src.kind === 'none')).toBe(true);
+    expect(s.buses.some((b) => b.created !== false)).toBe(false);
+    expect(s.stereoLinks.length).toBe(0);
+    // and it survives save / open
+    expect(parseShow(serializeShow(s)).channels.every((c) => c.source.kind === 'none')).toBe(true);
+  });
+});

@@ -243,3 +243,25 @@ export function defaultState(): ConsoleState {
     locked: false,
   };
 }
+
+/** A new, empty show (the loading screen's "New show"): all 64 channels empty (no input, no test
+ *  source), no buses created, groups unnamed, no scenes, recordings or links; Monitor on outputs
+ *  1-2 and Main LR on 3-4. The demo show (defaultState) is only for the browser preview. */
+export function emptyShow(): ConsoleState {
+  const d = defaultState();
+  return {
+    ...d,
+    showName: 'New Show',
+    channels: d.channels.map((_, i) => makeChannel(i + 1)),
+    buses: d.buses.map((_, i) => ({ ...makeBus(i + 1), created: false })),
+    dcas: d.dcas.map((x, i) => ({ ...x, name: `DCA ${i + 1}`, faderDb: 0, mute: false })),
+    muteGroups: d.muteGroups.map((x, i) => ({ ...x, name: `Mute ${i + 1}`, active: false })),
+    stereoLinks: [],
+    scenes: [],
+    currentScene: null,
+    clips: [],
+    markers: [],
+    selected: { kind: 'channel', id: 'ch1' },
+    io: { ...d.io, outputPatch: [{ src: 'monitor', side: 0 }, { src: 'monitor', side: 1 }, { src: 'main', side: 0 }, { src: 'main', side: 1 }] },
+  };
+}
