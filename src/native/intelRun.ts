@@ -8,7 +8,7 @@
 
 import { create } from 'zustand';
 import { BalanceMover, groupOf, rideStep, type BalanceView, type ChannelFeed, type Group } from '../intelligence/balance';
-import { computeChannelGains } from '../core/mix';
+import { computeBusGain, computeChannelGains } from '../core/mix';
 import { useConsole } from '../core/store';
 import { withoutHistory } from '../core/history';
 import type { ConsoleState } from '../core/types';
@@ -37,6 +37,23 @@ export function channelGroups(s: ConsoleState): Map<string, Group> {
   return out;
 }
 
+/** The gain of the bus a channel is routed to on its way to Main LR (its fader, DCAs and mute),
+ *  and of any bus that one feeds: a group's level counts its bus fader too, so pulling the Drums
+ *  bus down shows up as quieter drums. (Bus compression isn't in it yet.) No bus: 1. */
+export function busPathGain(s: ConsoleState, routes: string[]): number {
+  let g = 1;
+  let id: string | undefined = routes[0];
+  const seen = new Set<string>();
+  while (id && !seen.has(id)) {
+    seen.add(id);
+    const b = s.buses.find((x) => x.id === id);
+    if (!b) break;
+    g *= computeBusGain(s, b).out;
+    id = b.output && b.output !== 'main' && b.output !== 'none' ? b.output : undefined;
+  }
+  return g;
+}
+
 function applyOffsets() {
   const s = useConsole.getState();
   const groups = channelGroups(s);
@@ -58,7 +75,7 @@ function onFrame(kp: number[], progMom: number | null) {
   const groups = channelGroups(s);
   const kpow: Record<string, number> = {};
   kp.forEach((v, i) => (kpow[`ch${i + 1}`] = v));
-  const feeds: ChannelFeed[] = s.channels.map((c) => ({ id: c.id, group: groups.get(c.id), post: computeChannelGains(s, c).post }));
+  const feeds: ChannelFeed[] = s.channels.map((c) => ({ id: c.id, group: groups.get(c.id), post: computeChannelGains(s, c).post * busPathGain(s, c.routes ?? []) }));
   mover.addFrame(kpow, feeds, dt, progMom ?? -Infinity);
   if (now - lastEval < 1000) return;
   lastEval = now;
