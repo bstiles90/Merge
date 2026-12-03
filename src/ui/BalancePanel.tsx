@@ -3,11 +3,12 @@
 // moves it would make) or Ride (makes them: at most 1 dB a second, never past 4 dB, each group's
 // move on all its channels like a DCA; moving a fader holds that group for 10 s).
 
-import { useMemo } from 'react';
+import { useMemo, type CSSProperties } from 'react';
 import { GROUP_LABEL, GROUPS, groupFromName, parseProfile, RIDE_LIMIT_DB, RIDE_RATE_DB_PER_S, type Group } from '../intelligence/balance';
 import { useConsole } from '../core/store';
 import { visibleChannels } from '../core/channels';
-import { channelGroups, setIntelMode, useIntel } from '../native/intelRun';
+import { channelGroups, setIntelMode, setToneOn, useIntel } from '../native/intelRun';
+import { TONE_LABELS, TONE_LIMIT_DB, TONE_RATE_DB_PER_S, toneTarget } from '../intelligence/tone';
 import { sendNative, useNative } from '../native/bridge';
 import { EMBEDDED } from '../native/embedded';
 
@@ -59,6 +60,7 @@ export function BalancePanel() {
       <p className="hint">
         Moves whole groups (Vocals, Drums, Bass, Guitars, Keys, Synths) to bring how loud they sit against each other toward a Sound Profile from the Lab, blended with your own balance.
         Each group's move goes on all its channels, like a DCA (the ghost cap on each fader shows it). Watch shows the moves; Ride makes them.
+        Inside each group it also moves the channels against each other (snare against overheads) to bring the group's tone toward the profile's stems, without changing the group's level.
       </p>
       <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
         <button onClick={load}>{profile ? 'Load another Sound Profile…' : 'Load Sound Profile…'}</button>
@@ -114,6 +116,61 @@ export function BalancePanel() {
           })}
         </div>
       )}
+
+      <div className="tone-section">
+        <div className="section-title row between">
+          <span>Inside the groups (tone)</span>
+          <label className="row" style={{ gap: 6 }}>
+            <input type="checkbox" checked={intel.toneOn} onChange={(e) => setToneOn(e.target.checked)} />
+            Move channels inside groups (at most {TONE_LIMIT_DB} dB each, {TONE_RATE_DB_PER_S} dB a second)
+          </label>
+        </div>
+        {profile && !GROUPS.some((g) => toneTarget(profile, g)) && (
+          <div className="hint">This profile has no tone for any group: it needs references with stems. Rebuild it in the Lab after attaching stems.</div>
+        )}
+        {intel.toneOn && intel.tone && GROUPS.map((g) => {
+          const t = intel.tone!.find((x) => x.g === g);
+          if (!t) return null;
+          const dev = t.now && t.aim ? t.now.map((v, i) => v - t.aim![i]) : undefined;
+          const ids = members(g).map((c) => c.id);
+          const moves = ids.filter((id) => t.moves[id] || intel.toneOffsets[id]);
+          return (
+            <div key={g} className="tone-group">
+              <div className="tone-head"><b>{GROUP_LABEL[g]}</b>{t.note && <span className="hint"> · {t.note}</span>}</div>
+              {dev && (
+                <div className="tone-bands" title="The group's tone now against what it aims for, per octave band (+ is too much)">
+                  {dev.map((d, i) => {
+                    const tol = Math.max(1, 0.5 * (t.iqr?.[i] ?? 2));
+                    const h = Math.min(24, Math.abs(d) * 4);
+                    return (
+                      <div key={i} className="tone-band">
+                        <div className="tone-bar-wrap">
+                          <div className={`tone-bar ${Math.abs(d) <= tol ? 'ok' : 'off'}`} style={{ height: h, [d >= 0 ? 'bottom' : 'top']: '50%' } as CSSProperties} />
+                        </div>
+                        <div className="tone-num">{d > 0 ? '+' : ''}{d.toFixed(1)}</div>
+                        <div className="tone-lbl">{TONE_LABELS[i]}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {moves.length > 0 && (
+                <div className="tone-moves">
+                  {moves.map((id) => {
+                    const c = s.channels.find((x) => x.id === id)!;
+                    return (
+                      <span key={id} className="tone-move">
+                        {c.name}: {mode === 'ride' ? `${fmt(intel.toneOffsets[id] ?? 0, ' dB')}` : fmt(t.moves[id], ' dB')}
+                        {mode === 'ride' && t.moves[id] ? <span className="hint"> (→ {fmt(t.moves[id])})</span> : null}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
 
       <details className="balance-assign">
         <summary>Which channels count in which group</summary>

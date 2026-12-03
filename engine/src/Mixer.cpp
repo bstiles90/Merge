@@ -350,6 +350,7 @@ void Mixer::prepare (double sr, int block, int, int)
         std::copy (s, s + 5, kShelf);
         std::copy (h, h + 5, kHp);
         for (auto& c : ch) c.kz = {};
+        tone.prepare (sr);
     }
     directBuf.clear();
     tapBuf.setSize (kNumChannels * 2 * kMaxInserts, maxBlock);
@@ -1452,6 +1453,7 @@ void Mixer::processChannelStrip (int c, Scratch& sc) noexcept
         float cur = ks.sumSq.load (std::memory_order_relaxed);
         while (! ks.sumSq.compare_exchange_weak (cur, cur + (float) sq, std::memory_order_relaxed)) {}
         ks.samples.fetch_add (n, std::memory_order_relaxed);
+        tone.push (c, xs[0], nch > 1 ? xs[1] : nullptr, n); // and its tone (the FFTs run on the message thread)
     }
     if (plan->isKey[(size_t) c]) // its signal after the rack keys a plugin elsewhere (sidechain)
         for (int sd = 0; sd < 2; ++sd) juce::FloatVectorOperations::copy (keyBuf.getWritePointer (c * 2 + sd), xs[stereo ? sd : 0], n);

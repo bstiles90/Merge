@@ -207,6 +207,11 @@ export class BalanceMover {
     return true;
   }
 
+  /** whether a group is playing now (the Lab's activity test) */
+  isActive(g: Group): boolean {
+    return this.meters.get(g)?.active ?? false;
+  }
+
   /** where the mix stands against the profile, and the group moves that get it closer */
   evaluate(counts: Partial<Record<Group, number>>): BalanceView {
     const present = GROUPS.filter((g) => this.meters.has(g) && (counts[g] ?? 0) > 0);

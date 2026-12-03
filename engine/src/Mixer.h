@@ -3,6 +3,7 @@
 #include "Multitrack.h"
 #include "PluginHost.h"
 #include "TruePeak.h"
+#include "ToneMeter.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <atomic>
 #include <cmath>
@@ -93,6 +94,9 @@ public:
         const float sq = s.sumSq.exchange (0, std::memory_order_relaxed);
         return n > 0 ? juce::jmax (0.0f, sq) / (float) n : -1.0f;
     }
+    /** Intelligence: each channel's tone after its plugins (the Lab's octave bands), fed while
+        the plan asks (kMeter); analysed and read on the message thread. */
+    ToneMeter tone;
     /** Read and reset a channel's input stats: {peak, rms} (linear). */
     std::pair<float, float> takeInputStat (int c) noexcept
     {

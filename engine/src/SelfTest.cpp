@@ -1488,6 +1488,24 @@ void testMeterPoints()
         check (off < 0 && std::abs (lufs - (-21.07)) < 0.2, "Intelligence reads each channel's K-weighted loudness after its plugins (only when asked)",
                juce::String (lufs, 2) + " LUFS (off: " + juce::String (off, 1) + ")");
     }
+    // ...and its tone the way the Lab measures a stem (octave bands from 4096-point frames): the
+    // 1 kHz tone sits in the 1 kHz band (707 Hz to 1.4 kHz), the bands around it far below
+    {
+        auto plan = tonePlan (1, "[]", "[]", 0.25f);
+        plan.getDynamicObject()->setProperty ("kMeter", true);
+        m.setPlan (parsePlan (plan, kSr, nullptr, nullptr));
+        float tb[ToneMeter::kBands] {};
+        m.tone.reset();
+        for (int i = 0; i < 40; ++i) { render (m, 1, 10); m.tone.analyse(); }
+        const bool got = m.tone.take (0, tb);
+        auto db = [] (float v) { return 10.0 * std::log10 (juce::jmax (1.0e-20f, v)); };
+        double worst = -300;
+        for (int b = 0; b < ToneMeter::kBands; ++b) if (b != 4) worst = juce::jmax (worst, db (tb[b]) - db (tb[4]));
+        // a -18 dBFS-peak sine has mean square 0.0078; the Hann window's power (3/8) scales it
+        const double expect = 10.0 * std::log10 (0.125 * 0.125 / 2 * 0.375 / 2), at = db (tb[4]);
+        check (got && worst < -40 && std::abs (at - expect) < 1.5, "Intelligence reads each channel's tone in the Lab's octave bands",
+               juce::String (at, 1) + " dB in the 1 kHz band (expected " + juce::String (expect, 1) + "), the next loudest band " + juce::String (worst, 1) + " dB below");
+    }
 }
 
 /** Direct outs: an interface output taken straight from a channel, after gain / plugins / fader. */

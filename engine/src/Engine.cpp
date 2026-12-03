@@ -1506,8 +1506,11 @@ void Engine::timerCallback()
         }
     }
     if (ws.numClients() == 0 && ! extraSink) return;
-    juce::Array<juce::var> chans, buses, inputs, kpow;
-    bool anyK = false;
+    juce::Array<juce::var> chans, buses, inputs, kpow, tone;
+    bool anyK = false, anyTone = false;
+    // the tone bands go out about 7 times a second (they keep adding up in between)
+    mix.tone.analyse();
+    const bool toneFrame = (++toneFrameCount % 4) == 0;
     for (int c = 0; c < kNumChannels; ++c)
     {
         // the source before gain, [peak, rms] (linear): line check sets each gain from these
@@ -1517,6 +1520,18 @@ void Engine::timerCallback()
         const float kp = mix.takeKPower (c);
         anyK = anyK || kp >= 0;
         kpow.add (kp >= 0 ? juce::var ((double) kp) : juce::var (-1));
+        if (toneFrame)
+        {
+            float tb[ToneMeter::kBands];
+            if (mix.tone.take (c, tb))
+            {
+                juce::Array<juce::var> bands;
+                for (float v : tb) bands.add ((double) v);
+                tone.add (bands);
+                anyTone = true;
+            }
+            else tone.add (juce::var());
+        }
         auto& m = mix.meters[(size_t) c];
         // [left / mono, gain reduction, right] (right differs only on stereo channels)
         chans.add (arr ({ round3 (m.l.exchange (0)), round3 (m.gr.load()), round3 (m.r.exchange (0)) }));
@@ -1533,6 +1548,7 @@ void Engine::timerCallback()
                  { "ch", chans },
                  { "in", inputs },
                  { "kp", anyK ? juce::var (kpow) : juce::var() },
+                 { "tb", anyTone ? juce::var (tone) : juce::var() },
                  { "bus", buses },
                  { "main", arr ({ round3 (mm.l.exchange (0)), round3 (mm.r.exchange (0)) }) },
                  { "mon", arr ({ round3 (mon.l.exchange (0)), round3 (mon.r.exchange (0)) }) },

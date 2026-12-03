@@ -185,6 +185,12 @@ export function onKPower(fn: (kp: number[], progMom: number | null) => void): ()
   kpowListeners.add(fn);
   return () => kpowListeners.delete(fn);
 }
+/** Intelligence: each channel's tone after its plugins (9 octave band powers, or null), about 7 times a second. */
+const toneListeners = new Set<(tb: (number[] | null)[]) => void>();
+export function onTone(fn: (tb: (number[] | null)[]) => void): () => void {
+  toneListeners.add(fn);
+  return () => toneListeners.delete(fn);
+}
 let loudness: LoudnessReading = { momentary: -Infinity, shortTerm: -Infinity, integrated: -Infinity, peak: [0, 0] };
 
 export const isNativeConnected = () => useNative.getState().status === 'connected';
@@ -496,6 +502,7 @@ function onMessage(m: any) {
     case 'meters': {
       if (m.in) for (const fn of inputListeners) fn(m.in as [number, number][]);
       if (m.kp) for (const fn of kpowListeners) fn(m.kp as number[], m.loud?.[0] ?? null);
+      if (m.tb) for (const fn of toneListeners) fn(m.tb as (number[] | null)[]);
       const next = new Map<string, MeterReading>();
       (m.ch as [number, number, number?][]).forEach(([peak, gr, r], i) => next.set(`ch${i + 1}`, { peak, gr, peakR: r ?? peak }));
       (m.bus as [number, number][]).forEach(([l, r], i) => next.set(`bus${i + 1}`, { peak: l, peakR: r }));

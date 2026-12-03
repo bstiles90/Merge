@@ -86,6 +86,7 @@ private:
     void setDevice (const juce::var& msg);
     bool restoreSavedDevice();
     double restoreUntilMs = 0, nextRestoreMs = 0; // startup: keep trying the saved devices (they can appear late)
+    unsigned toneFrameCount = 0; // Intelligence: tone bands go out every 4th meter frame
     void startVirtual();
     void handleShowMessage (int clientId, const juce::String& type, const juce::var& msg);
     juce::File showFolder() const;
