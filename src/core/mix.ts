@@ -139,16 +139,18 @@ const busTargets = (b: Bus) => [
   ...Object.entries(b.sends ?? {}).filter(([t, v]) => v.on && t !== b.id).map(([t]) => t),
 ];
 
-const audibleMemo = new WeakMap<object, { ch: Set<string>; bus: Set<string> }>();
-/**
- * Solo in place: what stays audible. Soloed channels, and the buses they feed (in turn, so a
- * verb return stays in); a soloed bus with everything feeding it (its channels, and buses on
- * the way) and everything it feeds.
- */
-export function soloAudible(s: Pick<ConsoleState, 'channels' | 'buses'>): { ch: Set<string>; bus: Set<string> } {
-  const hit = audibleMemo.get(s);
+const pathsMemo = new WeakMap<object, SoloPaths>();
+/** Solo in place: what stays audible, and how.
+ *  - `ch` / `bus`: fully audible: soloed channels; soloed buses and everything they feed.
+ *  - `feedCh` / `feedBus`: only feeding a soloed bus (the vocal under a soloed verb return, a
+ *    group bus that sends to it): audible only along the paths into it, never straight to Main LR
+ *    or into anything else. Soloing a verb return plays the verb, not the dry vocal. */
+export interface SoloPaths { ch: Set<string>; bus: Set<string>; feedCh: Set<string>; feedBus: Set<string> }
+
+export function soloPaths(s: Pick<ConsoleState, 'channels' | 'buses'>): SoloPaths {
+  const hit = pathsMemo.get(s);
   if (hit) return hit;
-  const ch = new Set<string>(), bus = new Set<string>();
+  const ch = new Set<string>(), bus = new Set<string>(), feedCh = new Set<string>(), feedBus = new Set<string>();
   const busById = new Map(s.buses.map((b) => [b.id, b]));
   const down = (id: string) => {
     if (bus.has(id)) return;
@@ -157,7 +159,9 @@ export function soloAudible(s: Pick<ConsoleState, 'channels' | 'buses'>): { ch: 
     bus.add(id);
     busTargets(b).forEach(down);
   };
-  // upstream: who feeds a bus
+  for (const c of s.channels) if (c.solo) { ch.add(c.id); channelTargets(c).forEach(down); }
+  for (const b of s.buses) if (b.solo) down(b.id);
+  // upstream of the soloed buses: who feeds them (channels, and buses on the way)
   const feeders = new Map<string, { ch: string[]; bus: string[] }>();
   const add = (t: string) => feeders.get(t) ?? (feeders.set(t, { ch: [], bus: [] }), feeders.get(t)!);
   for (const c of s.channels) for (const t of channelTargets(c)) add(t).ch.push(c.id);
@@ -168,30 +172,47 @@ export function soloAudible(s: Pick<ConsoleState, 'channels' | 'buses'>): { ch: 
     upSeen.add(id);
     const f = feeders.get(id);
     if (!f) return;
-    for (const c of f.ch) {
-      ch.add(c);
-      const cc = s.channels.find((x) => x.id === c);
-      if (cc) channelTargets(cc).forEach(down);
-    }
-    for (const b of f.bus) { down(b); up(b); }
+    for (const c of f.ch) if (!ch.has(c)) feedCh.add(c);
+    for (const b of f.bus) if (!bus.has(b)) { feedBus.add(b); up(b); }
   };
-  for (const c of s.channels) if (c.solo) { ch.add(c.id); channelTargets(c).forEach(down); }
-  for (const b of s.buses) if (b.solo) { down(b.id); up(b.id); }
-  const out = { ch, bus };
-  audibleMemo.set(s, out);
+  for (const b of s.buses) if (b.solo) up(b.id);
+  const out = { ch, bus, feedCh, feedBus };
+  pathsMemo.set(s, out);
   return out;
+}
+
+/** the old shape (fully audible strips), for callers that only ask "is it heard at all" */
+export function soloAudible(s: Pick<ConsoleState, 'channels' | 'buses'>): { ch: Set<string>; bus: Set<string> } {
+  const p = soloPaths(s);
+  return { ch: new Set([...p.ch, ...p.feedCh]), bus: new Set([...p.bus, ...p.feedBus]) };
 }
 
 /** Solo in place is on and silences this channel / bus. */
 export function soloSilences(s: ConsoleState, kind: 'ch' | 'bus', id: string): boolean {
   if (!anySolo(s) || !soloInPlace(s)) return false;
-  return !soloAudible(s)[kind].has(id);
+  const p = soloPaths(s);
+  return kind === 'ch' ? !p.ch.has(id) && !p.feedCh.has(id) : !p.bus.has(id) && !p.feedBus.has(id);
+}
+
+/** Solo in place: a strip that only feeds a soloed bus may send only along the paths into it
+ *  (to a soloed bus or one on the way), not to Main LR or anywhere else. */
+export function soloFeedOnly(s: ConsoleState, kind: 'ch' | 'bus', id: string): boolean {
+  if (!anySolo(s) || !soloInPlace(s)) return false;
+  const p = soloPaths(s);
+  return kind === 'ch' ? p.feedCh.has(id) && !p.ch.has(id) : p.feedBus.has(id) && !p.bus.has(id);
+}
+export function soloPathOpen(s: ConsoleState, target: string): boolean {
+  const p = soloPaths(s);
+  return p.bus.has(target) || p.feedBus.has(target);
 }
 
 export function computeChannelGains(s: ConsoleState, ch: Channel): ChannelGains {
   const sip = soloInPlace(s);
   const mute = channelMuteReason(s, ch).muted || soloSilences(s, 'ch', ch.id);
   const post = mute ? 0 : dbToGain(channelEffectiveFaderDb(s, ch));
+  // only feeding a soloed bus (solo in place): heard only through it
+  const feedOnly = soloFeedOnly(s, 'ch', ch.id);
+  const open = (target: string) => !feedOnly || soloPathOpen(s, target);
   const sends: ChannelGains['sends'] = {};
   for (const bus of s.buses) {
     if (bus.type === 'mixminus') {
@@ -202,7 +223,7 @@ export function computeChannelGains(s: ConsoleState, ch: Channel): ChannelGains 
       continue;
     }
     const send = ch.sends[bus.id];
-    if (!send || !send.on || mute) {
+    if (!send || !send.on || mute || !open(bus.id)) {
       sends[bus.id] = { gain: 0, pre: send?.pre ?? false, tap: send ? sendTap(send) : 'post' };
       continue;
     }
@@ -213,10 +234,10 @@ export function computeChannelGains(s: ConsoleState, ch: Channel): ChannelGains 
   }
   // output assignments to buses (groups): at the channel's post-fader level, panned like Main LR
   const routes: Record<string, number> = {};
-  for (const id of ch.routes ?? []) if (s.buses.some((b) => b.id === id && b.type !== 'mixminus')) routes[id] = post;
+  for (const id of ch.routes ?? []) if (s.buses.some((b) => b.id === id && b.type !== 'mixminus')) routes[id] = open(id) ? post : 0;
   const pfl = s.monitor.soloMode === 'pfl';
   return {
-    main: ch.mainAssign ? post : 0,
+    main: ch.mainAssign && !feedOnly ? post : 0,
     post,
     routes,
     sends,

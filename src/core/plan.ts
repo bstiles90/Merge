@@ -4,7 +4,7 @@
 // engine/src/Plan.cpp.
 
 import { busesKeyedFrom, planSidechain, type InsertOwner } from './sidechain';
-import { anySolo, busMuteReason, computeBusGain, computeChannelGains, computeMainGain, computeMonitorGain, dbToGain, soloInPlace, soloSilences } from './mix';
+import { anySolo, busMuteReason, computeBusGain, computeChannelGains, computeMainGain, computeMonitorGain, dbToGain, soloFeedOnly, soloInPlace, soloPathOpen, soloSilences } from './mix';
 import { isPreFader, sendTap } from './sends';
 import { playbackClips } from './multitrack';
 import type { Bus, Channel, ConsoleState, InsertSlot } from './types';
@@ -87,7 +87,9 @@ function busSends(s: ConsoleState, b: Bus, muted: boolean) {
     const target = s.buses.find((x) => x.id === t);
     if (!snd.on || t === b.id || !target || target.created === false || !isFinite(snd.levelDb)) continue;
     const pre = isPreFader(sendTap(snd));
-    out.push({ bus: t, gain: r(pre && muted ? 0 : dbToGain(snd.levelDb)), pre });
+    // solo in place: a bus that only feeds a soloed bus sends only along the path into it
+    const offPath = soloFeedOnly(s, 'bus', b.id) && !soloPathOpen(s, t);
+    out.push({ bus: t, gain: r((pre && muted) || offPath ? 0 : dbToGain(snd.levelDb)), pre });
   }
   return out;
 }
@@ -124,7 +126,7 @@ export function buildMixPlan(s: ConsoleState) {
         inserts: inserts(ch.inserts, s, { kind: 'channel', id: ch.id }, !!ch.rackBypass),
         pan: ch.pan,
         post: r(g.post),
-        main: ch.mainAssign ? 1 : 0,
+        main: g.main > 0 ? 1 : 0, // assigned to Main LR (and not only feeding a soloed bus, in solo in place)
         sends: [
           ...Object.entries(g.routes).filter(([, v]) => v > 0).map(([bus, v]) => ({ bus, gain: r(v), pre: false, route: true })),
           // a bus the channel is assigned to takes the assignment, not a send as well
@@ -147,7 +149,7 @@ export function buildMixPlan(s: ConsoleState) {
         cuePost: b.solo && solo && !pfl ? 1 : 0,
         delayMs: b.delayMs,
         inserts: inserts(b.inserts, s, { kind: 'bus', id: b.id }, !!b.rackBypass),
-        to: busTarget(s, b.id),
+        to: soloFeedOnly(s, 'bus', b.id) && !soloPathOpen(s, busTarget(s, b.id)) ? '' : busTarget(s, b.id),
         ...(b.sends && Object.keys(b.sends).length ? { sends: busSends(s, b, busMuteReason(s, b).muted || soloSilences(s, 'bus', b.id)) } : {}),
       };
     }),

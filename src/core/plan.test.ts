@@ -63,6 +63,43 @@ describe('mix plan for the native engine', () => {
     expect(p.buses.find((b) => b.id === 'bus3')!.cuePre + p.buses.find((b) => b.id === 'bus3')!.cuePost).toBe(0);
   });
 
+  it('a soloed verb return plays the verb only: the vocal feeding it is heard through the send, not dry', () => {
+    const s0 = defaultState();
+    // ch1 (a vocal) goes to Main LR and to the Vocals group (bus2), and sends to two verbs (bus3, bus4)
+    const vsc = {
+      ...s0,
+      clips: [{ id: 'k1', trackId: 'ch1', name: 'a', start: 0, offset: 0, duration: 10, bufferId: 'a', channels: 1 }],
+      channels: s0.channels.map((c) => (c.id === 'ch1'
+        ? { ...c, inputMode: 'playback' as const, mainAssign: true, routes: ['bus2'], faderDb: 0,
+            sends: { ...c.sends, bus3: { on: true, levelDb: 0, pre: false }, bus4: { on: true, levelDb: 0, pre: false } } }
+        : c)),
+      buses: s0.buses.map((b) => (b.id === 'bus3' ? { ...b, created: true, solo: true, output: 'main' as const }
+        : b.id === 'bus2' || b.id === 'bus4' ? { ...b, created: true, output: 'main' as const } : b)),
+    };
+    const p = buildMixPlan(vsc);
+    const ch1 = p.channels[0];
+    const send = (bus: string) => ch1.sends.find((x: { bus: string }) => x.bus === bus)?.gain ?? 0;
+    expect(ch1.main).toBe(0);              // no dry vocal in Main LR
+    expect(send('bus3')).toBeGreaterThan(0); // it still feeds the soloed verb
+    expect(send('bus4')).toBe(0);            // not the other verb
+    expect(send('bus2')).toBe(0);            // nor the Vocals group
+    expect(p.buses.find((b) => b.id === 'bus3')!.out).toBeGreaterThan(0);
+    expect(p.buses.find((b) => b.id === 'bus4')!.out).toBe(0);
+  });
+
+  it('a soloed group bus still plays its channels (their path into it is the soloed path)', () => {
+    const s0 = defaultState();
+    const vsc = {
+      ...s0,
+      clips: [{ id: 'k1', trackId: 'ch1', name: 'a', start: 0, offset: 0, duration: 10, bufferId: 'a', channels: 1 }],
+      channels: s0.channels.map((c) => (c.id === 'ch1' ? { ...c, inputMode: 'playback' as const, mainAssign: false, routes: ['bus2'], faderDb: 0 } : c)),
+      buses: s0.buses.map((b) => (b.id === 'bus2' ? { ...b, created: true, solo: true, output: 'main' as const } : b)),
+    };
+    const p = buildMixPlan(vsc);
+    expect(p.channels[0].sends.find((x: { bus: string }) => x.bus === 'bus2')!.gain).toBeGreaterThan(0);
+    expect(p.buses.find((b) => b.id === 'bus2')!.out).toBeGreaterThan(0);
+  });
+
   it('sends a direct out only for channels an output is patched from, with their tap', () => {
     const s = defaultState();
     s.io = { ...s.io, outputPatch: [{ src: 'main', side: 0 }, { src: 'main', side: 1 }, { src: 'ch3', side: 0 }] };
