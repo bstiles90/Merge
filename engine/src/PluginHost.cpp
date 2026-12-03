@@ -577,6 +577,8 @@ void PluginHost::startNextScanJob()
         // a small 'finished' message first, so the console knows even if the full list can't arrive
         send (obj ({ { "type", "plugins.scanDone" }, { "count", known.getNumTypes() }, { "skipped", scanProblems.size() } }));
         sendPluginList();
+        // the show's plugins that weren't known before the scan load now
+        if (onInstancesChanged) onInstancesChanged();
         return;
     }
     const auto& job = scanQueue[scanIndex];
@@ -739,6 +741,15 @@ bool PluginHost::syncInserts (const std::vector<InsertSpec>& specs)
     for (auto& s : specs)
     {
         auto existing = slots.find (s.slotId);
+        // a plugin that wasn't found before (not scanned yet: a first launch, or installed since)
+        // and is known now: try it again instead of leaving the slot empty for good
+        if (existing != slots.end() && ! existing->second.insert && ! existing->second.loading
+            && ! s.pluginId.startsWith ("builtin.") && findDescription (s.pluginId))
+        {
+            std::cout << "[insert] found now, loading " << s.pluginId << " (" << s.slotId << ")" << std::endl;
+            slots.erase (existing);
+            existing = slots.end();
+        }
         if (existing != slots.end())
         {
             existing->second.bypass = s.bypass;
@@ -985,7 +996,14 @@ juce::String PluginHost::getState (const juce::String& slotId) const
 void PluginHost::openEditor (const juce::String& slotId)
 {
     auto it = slots.find (slotId);
-    if (it == slots.end() || ! it->second.insert) return;
+    if (it == slots.end() || ! it->second.insert)
+    {
+        // nothing to open: say why rather than doing nothing
+        const bool loading = it != slots.end() && it->second.loading;
+        send (obj ({ { "type", "error" }, { "message", loading ? "That plugin is still loading: its window opens once it's ready"
+                                                                : "That plugin isn't loaded: it isn't in this app's plugin list yet (Setup › Plugins › Scan), or it isn't installed on this computer" } }));
+        return;
+    }
     auto& slot = it->second;
     if (slotId == dockedSlot) undock(); // pop out: the docked GUI moves to its own window
     if (slot.editor) { slot.editor->toFront (true); return; }
