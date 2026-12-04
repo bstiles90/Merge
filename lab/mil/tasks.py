@@ -679,6 +679,18 @@ def entry(kind, payload, q):
     """Child-process entry point."""
     import os
     os.environ.setdefault("MPLBACKEND", "Agg")
+    # analysis runs at lower priority than the window: on a busy or slow machine the Lab stays
+    # responsive and the analysis just takes a little longer
+    try:
+        os.nice(10)
+    except (AttributeError, OSError):
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x00004000)  # BELOW_NORMAL
+        except Exception:
+            pass
     def report(stage, fraction, text=""):
         q.put({"type": "progress", "stage": stage, "fraction": float(fraction), "text": text, "t": time.time()})
     try:
