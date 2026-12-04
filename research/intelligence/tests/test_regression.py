@@ -191,3 +191,27 @@ def test_studies_run(demo_ws):
         assert (demo_ws / "results" / "studies" / s / "report.md").exists()
     r = json.loads((demo_ws / "results" / "studies" / "generalization" / "result.json").read_text())
     assert all(row["outside"] == 0 for row in r["rows"])
+
+
+def test_space_measures_dry_vs_wet():
+    """Width and tail: a dry centred phrase has no side and dips between phrases; the same phrase
+    with a wide decaying tail is wider and fills the gaps."""
+    import numpy as np
+    from mi import analysis as A
+    sr = 48000
+    rng = np.random.default_rng(1)
+    n = sr * 60
+    t = np.arange(n) / sr
+    gate = ((t % 2.0) < 1.2).astype(float)  # 1.2 s phrases, 0.8 s gaps
+    dry = rng.standard_normal(n) * 0.1 * gate
+    # a wide tail: decorrelated noise per side, exponentially decaying after each phrase
+    env = np.zeros(n)
+    for i in range(1, n):
+        env[i] = max(gate[i], env[i - 1] * np.exp(-1 / (0.6 * sr)))
+    tl, tr = rng.standard_normal(n) * 0.03 * env, rng.standard_normal(n) * 0.03 * env
+    act = np.ones(n // int(sr * A.HOP_S), bool)
+    d = A.space_measures(*A.mid_side_blocks(np.vstack([dry, dry]), sr), act)
+    w = A.space_measures(*A.mid_side_blocks(np.vstack([dry + tl, dry + tr]), sr), act)
+    assert d["width_dB"] <= -39 and w["width_dB"] > -15
+    assert w["gapFill_dB"] > d["gapFill_dB"] + 10
+    assert d["chunks"] >= 5

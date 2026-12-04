@@ -176,6 +176,7 @@ export class ToneMover {
   private avg = new Map<string, number[]>();
   private activeS = new Map<Group, number>();
   private baseline = new Map<Group, { sum: number[]; n: number }>();
+  betaOverride?: number;
   constructor(public profile: SoundProfile) {}
 
   /** One tone frame (the engine sends about 7 a second): each channel's band powers before its
@@ -198,8 +199,8 @@ export class ToneMover {
     for (const g of seen) this.activeS.set(g, (this.activeS.get(g) ?? 0) + dtS);
   }
 
-  evaluate(feeds: ToneChannelFeed[]): ToneGroupView[] {
-    const beta = this.profile.settings?.baselineBlend_beta ?? 0.5;
+  evaluate(feeds: ToneChannelFeed[], maxMove = TONE_LIMIT_DB): ToneGroupView[] {
+    const beta = this.betaOverride ?? this.profile.settings?.baselineBlend_beta ?? 0.5;
     const byGroup = new Map<Group, ToneChannelFeed[]>();
     for (const f of feeds) if (f.group) byGroup.set(f.group, [...(byGroup.get(f.group) ?? []), f]);
     const out: ToneGroupView[] = [];
@@ -246,7 +247,7 @@ export class ToneMover {
       // units that add almost nothing (muted, silent) are left out
       const live = units.filter((u) => u.bands.reduce((a, b) => a + b, 0) > 0.01 * total);
       if (live.length < 2) { view.note = 'one channel: its tone is up to its EQ, not its fader'; continue; }
-      const x = solveTone(live, view.aim, target.iqr);
+      const x = solveTone(live, view.aim, target.iqr, { maxMove });
       live.forEach((u, j) => { if (x[j]) for (const id of u.ids) view.moves[id] = x[j]; });
     }
     return out;
@@ -255,11 +256,11 @@ export class ToneMover {
 
 /** One second of riding the channels' tone offsets: part of the way toward each proposed move,
  *  at most 0.5 dB a second, never past ±3 dB. */
-export function toneRideStep(offsets: Record<string, number>, moves: Record<string, number>, dtS = 1): Record<string, number> {
+export function toneRideStep(offsets: Record<string, number>, moves: Record<string, number>, dtS = 1, limit = TONE_LIMIT_DB, rate = TONE_RATE_DB_PER_S): Record<string, number> {
   const out = { ...offsets };
   for (const [id, move] of Object.entries(moves)) {
-    const step = Math.max(-TONE_RATE_DB_PER_S * dtS, Math.min(TONE_RATE_DB_PER_S * dtS, 0.5 * move));
-    out[id] = Math.round(Math.max(-TONE_LIMIT_DB, Math.min(TONE_LIMIT_DB, (out[id] ?? 0) + step)) * 100) / 100;
+    const step = Math.max(-rate * dtS, Math.min(rate * dtS, 0.5 * move));
+    out[id] = Math.round(Math.max(-limit, Math.min(limit, (out[id] ?? 0) + step)) * 100) / 100;
   }
   return out;
 }

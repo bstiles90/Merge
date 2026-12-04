@@ -16,7 +16,7 @@ from .controller import pair_key
 from .layout import GROUPS, ReferencePackage
 
 PROFILE_SCHEMA = "merge.sound-profile/1"
-ANALYSER_VERSION = "mi-prototype 0.5"
+ANALYSER_VERSION = "mi-prototype 0.6"
 
 
 def file_hash(path: Path) -> str:
@@ -222,6 +222,23 @@ def build_profile(analyses: list, name: str = "Sound Profile") -> dict:
                                               "spread": round(float(np.ptp(sp)), 2) if len(sp) > 1 else None},
                        "crest_dB": {"median": round(float(np.median(cr)), 2) if cr else None},
                        "includesMastering": True}
+    # space: how wide and how wet each group's stem is while it plays (reverb, delays, doubles and
+    # panning are in the stem, so this is how much of them the references carry)
+    space = {}
+    for g in groups:
+        per = []
+        for m, ga in use:
+            if g in ga.groups and g in ga.mid:
+                sm = A.space_measures(ga.mid[g], ga.side[g], ga.active[g])
+                if sm["chunks"]:
+                    per.append((m["id"], sm))
+        if not per:
+            continue
+        entry = {"nRefs": len(per), "perRef": [{"id": i, "width_dB": round(v["width_dB"], 2), "gapFill_dB": round(v["gapFill_dB"], 2)} for i, v in per]}
+        for k in ("width_dB", "gapFill_dB"):
+            v = np.array([x[k] for _, x in per])
+            entry[k] = {"median": round(float(np.median(v)), 2), "p25": round(float(np.percentile(v, 25)), 2), "p75": round(float(np.percentile(v, 75)), 2)}
+        space[g] = entry
     progs = [m["program"] for m, _ in use]
     return {
         "schema": PROFILE_SCHEMA, "name": name, "created": _dt.datetime.now().isoformat(timespec="seconds"),
@@ -230,7 +247,7 @@ def build_profile(analyses: list, name: str = "Sound Profile") -> dict:
         "groups": groups,
         "references": [{k: m[k] for k in ("id", "title", "kind", "weight", "excluded", "duration_s", "files", "quality", "program", "groups")}
                        for m, _ in analyses],
-        "balance": balance, "tonal": tonal, "dynamics": dynamics,
+        "balance": balance, "tonal": tonal, "dynamics": dynamics, "space": space,
         "program": {k: round(float(np.median([p[k] for p in progs if np.isfinite(p[k])])), 2) for k in progs[0]},
         "settings": {"baselineBlend_beta": 0.5, "minRefsForAssist": 3},
         "notes": ["Pairwise co-active short-term loudness differences are invariant to mastering loudness.",

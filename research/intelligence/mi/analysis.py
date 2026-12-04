@@ -55,6 +55,51 @@ def block_stats(x: np.ndarray, sr: int):
     return p, peak, ms
 
 
+def mid_side_blocks(x: np.ndarray, sr: int):
+    """Plain (unweighted) mean square of mid (L+R)/2 and side (L-R)/2 per 100 ms block. A mono
+    signal has no side."""
+    x2 = np.atleast_2d(x)
+    hop = int(round(sr * HOP_S))
+    nb = x2.shape[1] // hop
+    L = x2[0, : nb * hop]
+    R = x2[1, : nb * hop] if x2.shape[0] > 1 else L
+    m = (((L + R) / 2) ** 2).reshape(nb, hop).mean(axis=1)
+    s = (((L - R) / 2) ** 2).reshape(nb, hop).mean(axis=1)
+    return m, s
+
+
+# Space (width and tail): measured on chunks of SPACE_CHUNK active blocks (20 s of playing), the
+# same on a reference stem and live in Merge (src/intelligence/space.ts), so they compare.
+SPACE_CHUNK = 200
+SPACE_STRIDE = 50
+WIDTH_FLOOR_DB = -40.0
+GAP_FLOOR_DB = 60.0  # silence counts as 60 dB under the loud moments
+
+
+def space_measures(mid: np.ndarray, side: np.ndarray, active: np.ndarray) -> dict:
+    """How wide and how wet a stem is while it plays.
+
+    - width_dB: side energy over mid energy (dB). A dry centred source has almost no side; reverb,
+      delays, doubles and wide panning add it.
+    - gapFill_dB: the quiet moments against the loud ones (p10 - p90 of 100 ms block levels, dB,
+      at most 0). Reverb and room fill the gaps between words and hits, so a wetter stem sits
+      closer to 0; a dry one dips far between phrases.
+    Each on chunks of 200 active blocks (stride 50); the medians over the chunks are returned
+    (nan when the stem plays less than one chunk)."""
+    idx = np.flatnonzero(active & np.isfinite(mid) & np.isfinite(side))
+    widths, fills = [], []
+    for a in range(0, len(idx) - SPACE_CHUNK + 1, SPACE_STRIDE):
+        sel = idx[a : a + SPACE_CHUNK]
+        m, s = mid[sel], side[sel]
+        widths.append(max(WIDTH_FLOOR_DB, 10 * np.log10(max(s.sum(), 1e-30) / max(m.sum(), 1e-30))))
+        lv = 10 * np.log10(m + s + 1e-30)
+        top = float(np.percentile(lv, 90))
+        fills.append(float(np.percentile(np.maximum(lv, top - GAP_FLOOR_DB), 10) - top))
+    if not widths:
+        return {"width_dB": float("nan"), "gapFill_dB": float("nan"), "chunks": 0}
+    return {"width_dB": float(np.median(widths)), "gapFill_dB": float(np.median(fills)), "chunks": len(widths)}
+
+
 def rolling_percentile(v: np.ndarray, n: int, q: float) -> np.ndarray:
     """Trailing-window percentile of a finite-valued series (NaN-safe), evaluated every 10 blocks."""
     out = np.full(len(v), np.nan)
@@ -204,6 +249,8 @@ class GroupAnalysis:
     p_prog: np.ndarray = None                      # program (sum of groups, or the master)
     st_prog: np.ndarray = None
     density: np.ndarray = None                     # number of active groups per block
+    mid: dict = field(default_factory=dict)        # group -> plain mean square of mid / side per block
+    side: dict = field(default_factory=dict)
 
     def to_summary(self) -> dict:
         return {
@@ -237,6 +284,8 @@ def analyse_groups(signals: dict, sr: int, program: np.ndarray | None = None, ac
         p, pk, ms = stats[g]
         ga.p[g], ga.peak[g], ga.ms[g] = p[:nb], pk[:nb], ms[:nb]
         ga.st[g] = F.short_term(ga.p[g])
+        m, s = mid_side_blocks(signals[g], sr)
+        ga.mid[g], ga.side[g] = m[:nb], s[:nb]
     if program is not None:
         ga.p_prog = block_stats(program, sr)[0][:nb]
     else:

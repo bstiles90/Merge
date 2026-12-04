@@ -126,7 +126,7 @@ async function detail(root, pid, app) {
       ? h('div.notice.warn', 'Built before Keys and Synths were separate groups: “Keys” in this profile means keys, synths and other together. Review stem roles in the Reference Library, then Rebuild.') : '',
     tabs, h('div', { style: { height: '12px' } }), body);
   const hasSource = (profile.groups || []).length > 0, hasProgram = !!profile.program_profile;
-  const T = { ...(hasProgram ? { program: 'Program' } : {}), balance: 'Source balance', tone: 'Source tone', dynamics: 'Source dynamics', refs: 'References & limitations', report: 'Report' };
+  const T = { ...(hasProgram ? { program: 'Program' } : {}), balance: 'Source balance', tone: 'Source tone', space: 'Space', dynamics: 'Source dynamics', refs: 'References & limitations', report: 'Report' };
   let cur = hasSource ? 'balance' : 'program';
   const noStems = () => panel('No stems in this profile', empty('Source-level views need references with stems',
     'This profile was built from stereo masters only. Attach stems to references in the Reference Library, then use “Duplicate / regenerate…” to build a new version that includes them.',
@@ -166,6 +166,19 @@ async function detail(root, pid, app) {
       return h('div.grid.g3', Object.entries(profile.tonal).map(([g, t]) => panel(groupName(g), [
         bandChart(t.band_centres_hz, [{ values: t.shape_dB.median, color: groupColor(g) }], { lo: -40, hi: 15 }),
         h('p.faint.small', `Spectral shape relative to the group's own level (octave bands). ${t.use}`)])));
+    },
+    space() {
+      if (!hasSource) return noStems();
+      const sp = profile.space || {};
+      if (!Object.keys(sp).length) return panel('Space', empty('No space measurements', 'Built before width and tail were measured. Use “Duplicate / regenerate…” to build a new version that includes them.'));
+      const f = (v) => (v == null ? '–' : `${v.median >= 0 ? '+' : ''}${v.median.toFixed(1)} dB`);
+      const r = (v) => (v == null ? '' : `${v.p25.toFixed(1)} .. ${v.p75.toFixed(1)}`);
+      return panel('Space: how wide and how wet each group is while it plays', [
+        h('table', h('tr', h('th', 'Group'), h('th', 'Width'), h('th', 'middle half'), h('th', 'Tail (gap fill)'), h('th', 'middle half'), h('th', 'Refs')),
+          Object.entries(sp).map(([g, s]) => h('tr', h('td', groupName(g)), h('td.num', f(s.width_dB)), h('td.num.dim', r(s.width_dB)), h('td.num', f(s.gapFill_dB)), h('td.num.dim', r(s.gapFill_dB)), h('td.num', s.nRefs)))),
+        h('p.faint.small', 'Width: side energy (L−R) against mid (L+R). A dry, centred source sits far below 0 dB; reverb, delays, doubles and wide panning raise it.'),
+        h('p.faint.small', 'Tail (gap fill): the quiet moments against the loud ones while the group plays. Reverb and room fill the gaps between words and hits, so a wetter stem sits closer to 0 dB.'),
+        h('p.faint.small', 'Merge measures the same live on each group, counting the FX returns that group feeds, and rides those returns toward these.')]);
     },
     dynamics() {
       if (!hasSource) return noStems();

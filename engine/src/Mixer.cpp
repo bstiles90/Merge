@@ -909,6 +909,22 @@ void Mixer::process (const float* const* in, int numIn, float* const* out, int n
                 pr = juce::jmax (pr, std::abs (lr[1][i]));
             }
             meters[(size_t) (kNumChannels + b)].raise (pl, pr);
+            if (plan->kMeter) // Intelligence: how wide and how wet each group is (mid / side after the fader)
+            {
+                double sm = 0, ss = 0;
+                for (int i = 0; i < n; ++i)
+                {
+                    const double l = lr[0][i], r = lr[1][i];
+                    sm += 0.25 * (l + r) * (l + r);
+                    ss += 0.25 * (l - r) * (l - r);
+                }
+                auto& bs = busSpace[(size_t) b];
+                float c0 = bs.mid.load (std::memory_order_relaxed);
+                while (! bs.mid.compare_exchange_weak (c0, c0 + (float) sm, std::memory_order_relaxed)) {}
+                float c1 = bs.side.load (std::memory_order_relaxed);
+                while (! bs.side.compare_exchange_weak (c1, c1 + (float) ss, std::memory_order_relaxed)) {}
+                bs.samples.fetch_add (n, std::memory_order_relaxed);
+            }
 
             // the lines always run, so a send that is turned on starts from current audio
             if (nt == 0)

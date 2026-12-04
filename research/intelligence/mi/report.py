@@ -68,6 +68,15 @@ def profile_report(profile: dict, path: Path):
     L.append("|---|" + "---|" * len(cen))
     for g, t in profile["tonal"].items():
         L.append(f"| {_lbl(g)} | " + " | ".join(f"{m:+.1f}±{q / 2:.1f}" for m, q in zip(t["shape_dB"]["median"], t["shape_dB"]["iqr"])) + " |")
+    if profile.get("space"):
+        L += ["", "## Space (while each group plays)", "",
+              "Width: side energy over mid (dB); a dry centred source sits far below 0, reverb, doubles and wide panning raise it. "
+              "Tail (gap fill): quiet moments against loud ones (dB); wetter sits closer to 0.", ""]
+        L.append(_table(list(profile["space"].items()), [
+            ("Group", lambda r: _lbl(r[0])),
+            ("Width", lambda r: f"{r[1]['width_dB']['median']:+.1f} dB ({r[1]['width_dB']['p25']:+.1f} .. {r[1]['width_dB']['p75']:+.1f})"),
+            ("Tail (gap fill)", lambda r: f"{r[1]['gapFill_dB']['median']:+.1f} dB ({r[1]['gapFill_dB']['p25']:+.1f} .. {r[1]['gapFill_dB']['p75']:+.1f})"),
+            ("Refs", lambda r: r[1]["nRefs"])]))
     L += ["", "## Dynamics tendencies", "", _table(list(profile["dynamics"].items()), [
         ("Group", lambda r: _lbl(r[0])), ("Momentary spread (p95-p10)", lambda r: f"{r[1]['momentarySpread_LU']['median']} LU"),
         ("Crest", lambda r: f"{r[1]['crest_dB']['median']} dB")]),

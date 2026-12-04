@@ -1506,6 +1506,22 @@ void testMeterPoints()
         check (got && worst < -40 && std::abs (at - expect) < 1.5, "Intelligence reads each channel's tone in the Lab's octave bands",
                juce::String (at, 1) + " dB in the 1 kHz band (expected " + juce::String (expect, 1) + "), the next loudest band " + juce::String (worst, 1) + " dB below");
     }
+    // ...and each bus's mid and side after its fader (how wide and how wet a group is): a centred
+    // tone sent to a bus is all mid, no side; nothing is measured when not asked
+    {
+        auto plan = tonePlan (1, "[]", R"([{"bus":"bus1","gain":1,"pre":false}])", 0.25f);
+        m.setPlan (parsePlan (plan, kSr, nullptr, nullptr));
+        render (m, 10, 10);
+        const auto off = m.takeBusSpace (0);
+        plan.getDynamicObject()->setProperty ("kMeter", true);
+        m.setPlan (parsePlan (plan, kSr, nullptr, nullptr));
+        render (m, 20, 10);
+        m.takeBusSpace (0);
+        render (m, 20, 10);
+        const auto [mid, side] = m.takeBusSpace (0);
+        check (off.first < 0 && mid > 1.0e-4f && side < mid * 1.0e-4f, "Intelligence reads each bus's mid and side after its fader (only when asked)",
+               juce::String (10.0 * std::log10 (juce::jmax (1.0e-20f, mid)), 1) + " dB mid, " + juce::String (10.0 * std::log10 (juce::jmax (1.0e-20f, side)), 1) + " dB side");
+    }
 }
 
 /** Direct outs: an interface output taken straight from a channel, after gain / plugins / fader. */

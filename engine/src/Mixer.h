@@ -94,6 +94,19 @@ public:
         const float sq = s.sumSq.exchange (0, std::memory_order_relaxed);
         return n > 0 ? juce::jmax (0.0f, sq) / (float) n : -1.0f;
     }
+    /** Intelligence: each bus's output after its fader, mean square of mid (L+R)/2 and side
+        (L-R)/2, for how wide and how wet each group is (only while the plan asks, kMeter). */
+    struct SpaceStat { std::atomic<float> mid { 0 }, side { 0 }; std::atomic<int> samples { 0 }; };
+    std::array<SpaceStat, kNumBuses> busSpace {};
+    /** Read and reset a bus's {mid, side} mean squares; {-1, -1} when not measured. */
+    std::pair<float, float> takeBusSpace (int b) noexcept
+    {
+        auto& s = busSpace[(size_t) b];
+        const int n = s.samples.exchange (0, std::memory_order_relaxed);
+        const float m = s.mid.exchange (0, std::memory_order_relaxed), sd = s.side.exchange (0, std::memory_order_relaxed);
+        if (n <= 0) return { -1.0f, -1.0f };
+        return { juce::jmax (0.0f, m) / (float) n, juce::jmax (0.0f, sd) / (float) n };
+    }
     /** Intelligence: each channel's tone after its plugins (the Lab's octave bands), fed while
         the plan asks (kMeter); analysed and read on the message thread. */
     ToneMeter tone;

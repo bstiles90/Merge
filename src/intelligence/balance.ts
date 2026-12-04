@@ -182,6 +182,8 @@ export class BalanceMover {
   private progAcc: number[] = [];
   /** the engineer's own balance per pair, learned over the first ~10 s the pair plays together */
   private baseline = new Map<string, { sum: number; n: number }>();
+  /** how far toward the profile it aims (0..1), instead of the profile's own setting */
+  betaOverride?: number;
   constructor(public profile: SoundProfile) {}
 
   /** One meter frame: each channel's K-weighted power after its plugins (before its fader) and
@@ -217,7 +219,7 @@ export class BalanceMover {
     const present = GROUPS.filter((g) => this.meters.has(g) && (counts[g] ?? 0) > 0);
     const active = present.filter((g) => this.meters.get(g)!.active && isFinite(this.meters.get(g)!.st));
     const density = densityClass(active.length, present.length);
-    const beta = this.profile.settings?.baselineBlend_beta ?? 0.5;
+    const beta = this.betaOverride ?? this.profile.settings?.baselineBlend_beta ?? 0.5;
     const pairs: PairView[] = [];
     for (let i = 0; i < active.length; i++)
       for (let j = i + 1; j < active.length; j++) {
@@ -291,13 +293,22 @@ function gauss(A: number[][], b: number[]): number[] {
 export const RIDE_LIMIT_DB = 4;
 export const RIDE_RATE_DB_PER_S = 1;
 
+/** How far Intelligence may go (each limit and rate per second): Normal for services, Wide and
+ *  Max for finding out how corrective it can be. */
+export type IntelRange = 'normal' | 'wide' | 'max';
+export const INTEL_RANGES: Record<IntelRange, { label: string; group: [number, number]; tone: [number, number]; fx: [number, number] }> = {
+  normal: { label: 'Normal', group: [4, 1], tone: [3, 0.5], fx: [4, 1] },
+  wide: { label: 'Wide', group: [8, 2], tone: [6, 1], fx: [8, 2] },
+  max: { label: 'Max', group: [12, 3], tone: [9, 1.5], fx: [12, 3] },
+};
+
 /** One second of riding: each group's offset moves part of the way toward its proposed move, at
  *  most 1 dB, and never past ±4 dB. Groups not playing hold where they are. */
-export function rideStep(offsets: Partial<Record<Group, number>>, proposal: Partial<Record<Group, number>>, dtS = 1): Partial<Record<Group, number>> {
+export function rideStep(offsets: Partial<Record<Group, number>>, proposal: Partial<Record<Group, number>>, dtS = 1, limit = RIDE_LIMIT_DB, rate = RIDE_RATE_DB_PER_S): Partial<Record<Group, number>> {
   const out = { ...offsets };
   for (const [g, move] of Object.entries(proposal) as [Group, number][]) {
-    const step = Math.max(-RIDE_RATE_DB_PER_S * dtS, Math.min(RIDE_RATE_DB_PER_S * dtS, 0.5 * move));
-    out[g] = Math.round(Math.max(-RIDE_LIMIT_DB, Math.min(RIDE_LIMIT_DB, (out[g] ?? 0) + step)) * 100) / 100;
+    const step = Math.max(-rate * dtS, Math.min(rate * dtS, 0.5 * move));
+    out[g] = Math.round(Math.max(-limit, Math.min(limit, (out[g] ?? 0) + step)) * 100) / 100;
   }
   return out;
 }

@@ -191,6 +191,12 @@ export function onTone(fn: (tb: (number[] | null)[]) => void): () => void {
   toneListeners.add(fn);
   return () => toneListeners.delete(fn);
 }
+/** Intelligence: each bus's [mid, side] mean squares after its fader (or -1), with every meter frame. */
+const spaceListeners = new Set<(bs: (number[] | -1 | null)[]) => void>();
+export function onBusSpace(fn: (bs: (number[] | -1 | null)[]) => void): () => void {
+  spaceListeners.add(fn);
+  return () => spaceListeners.delete(fn);
+}
 let loudness: LoudnessReading = { momentary: -Infinity, shortTerm: -Infinity, integrated: -Infinity, peak: [0, 0] };
 
 export const isNativeConnected = () => useNative.getState().status === 'connected';
@@ -503,6 +509,7 @@ function onMessage(m: any) {
       if (m.in) for (const fn of inputListeners) fn(m.in as [number, number][]);
       if (m.kp) for (const fn of kpowListeners) fn(m.kp as number[], m.loud?.[0] ?? null);
       if (m.tb) for (const fn of toneListeners) fn(m.tb as (number[] | null)[]);
+      if (m.bs) for (const fn of spaceListeners) fn(m.bs as (number[] | -1 | null)[]);
       const next = new Map<string, MeterReading>();
       (m.ch as [number, number, number?][]).forEach(([peak, gr, r], i) => next.set(`ch${i + 1}`, { peak, gr, peakR: r ?? peak }));
       (m.bus as [number, number][]).forEach(([l, r], i) => next.set(`bus${i + 1}`, { peak: l, peakR: r }));

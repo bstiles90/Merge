@@ -95,7 +95,8 @@ export function effectiveFaderDb(s: Pick<ConsoleState, 'dcas'>, faderDb: number,
 export const channelEffectiveFaderDb = (s: Pick<ConsoleState, 'dcas'> & { intelOffsets?: Record<string, number> }, ch: Channel) =>
   effectiveFaderDb(s, ch.faderDb, ch.dcas) + (s.intelOffsets?.[ch.id] ?? 0); // Intelligence's ride, like a DCA
 /** Bus fader level after DCA offsets are applied (dB). */
-export const busEffectiveFaderDb = (s: Pick<ConsoleState, 'dcas'>, b: Bus) => effectiveFaderDb(s, b.faderDb, b.dcas ?? []);
+export const busEffectiveFaderDb = (s: Pick<ConsoleState, 'dcas'> & { intelOffsets?: Record<string, number> }, b: Bus) =>
+  effectiveFaderDb(s, b.faderDb, b.dcas ?? []) + (s.intelOffsets?.[b.id] ?? 0); // Intelligence rides FX returns too
 
 export interface ChannelGains {
   /** post-fader gain into the main bus (0 if muted or unassigned) */

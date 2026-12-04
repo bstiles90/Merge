@@ -1536,8 +1536,14 @@ void Engine::timerCallback()
         // [left / mono, gain reduction, right] (right differs only on stereo channels)
         chans.add (arr ({ round3 (m.l.exchange (0)), round3 (m.gr.load()), round3 (m.r.exchange (0)) }));
     }
+    juce::Array<juce::var> space;
+    bool anySpace = false;
     for (int b = 0; b < kNumBuses; ++b)
     {
+        // Intelligence: [mid, side] mean squares after the bus fader (-1 = not measured)
+        const auto [sm, ss] = mix.takeBusSpace (b);
+        anySpace = anySpace || sm >= 0;
+        space.add (sm >= 0 ? arr ({ juce::var ((double) sm), juce::var ((double) ss) }) : juce::var (-1));
         auto& m = mix.meters[(size_t) (kNumChannels + b)];
         buses.add (arr ({ round3 (m.l.exchange (0)), round3 (m.r.exchange (0)) }));
     }
@@ -1549,6 +1555,7 @@ void Engine::timerCallback()
                  { "in", inputs },
                  { "kp", anyK ? juce::var (kpow) : juce::var() },
                  { "tb", anyTone ? juce::var (tone) : juce::var() },
+                 { "bs", anySpace ? juce::var (space) : juce::var() },
                  { "bus", buses },
                  { "main", arr ({ round3 (mm.l.exchange (0)), round3 (mm.r.exchange (0)) }) },
                  { "mon", arr ({ round3 (mon.l.exchange (0)), round3 (mon.r.exchange (0)) }) },
