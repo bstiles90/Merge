@@ -355,6 +355,47 @@ def test_reconstruction_check_is_bounded_and_reports_progress(tmp_path):
     assert [f for f, _ in excerpts] == sorted(f for f, _ in excerpts)
 
 
+# ------------------------------------------------------------------ 0.6: multitrack packs and why stems don't add up
+def test_click_and_guide_tracks_are_left_out():
+    from mi.layout import role_for
+    for name in ("Click Track.wav", "Click.wav", "Guide.wav", "Guide Vocal.wav", "Cues.wav", "Count In.wav", "Talkback.wav", "SMPTE.wav"):
+        assert role_for(name) is None, name
+    assert role_for("Countermelody Vox.wav") == "vocals"
+    assert role_for("Synth Track.wav") == "synths"
+
+
+def test_reconstruction_says_why(tmp_path):
+    """Mastered (louder) stems are named as a level problem; stems with a count-in as a timing problem."""
+    from mil.tasks import _recon, _recon_causes
+    sr, rng = 48000, np.random.default_rng(7)
+    n = sr * 40
+    env = np.repeat((rng.random(n // 4800 + 1) > 0.5).astype(float), 4800)[:n, None]
+    parts = [0.1 * rng.standard_normal((n, 2)) * env for _ in range(2)]
+    master = parts[0] + parts[1]
+    sf.write(tmp_path / "m.wav", master, sr, subtype="FLOAT")
+    # level: every stem 9 dB hotter than in the master
+    loud = []
+    for i, x in enumerate(parts):
+        p = tmp_path / f"loud{i}.wav"
+        sf.write(p, x * 10 ** (9 / 20), sr, subtype="FLOAT")
+        loud.append(str(p))
+    d = {}
+    recon, _ = _recon(str(tmp_path / "m.wav"), loud, detail=d, n_excerpts=4, excerpt_s=5)
+    assert recon > -15 and abs(d["level_dB"] - 9) < 0.5 and d["recon_at_matched_level_dB"] < -40
+    assert any(c.startswith("Level:") for c in _recon_causes(d, "reference"))
+    # timing: the stems carry a 2 s count-in the master doesn't
+    late = []
+    for i, x in enumerate(parts):
+        p = tmp_path / f"late{i}.wav"
+        sf.write(p, np.vstack([np.zeros((2 * sr, 2)), x]), sr, subtype="FLOAT")
+        late.append(str(p))
+    d = {}
+    _recon(str(tmp_path / "m.wav"), late, detail=d, n_excerpts=4, excerpt_s=5)
+    assert abs(d["coarse_offset_s"] - 2.0) < 0.05
+    causes = _recon_causes(d, "reference")
+    assert any(c.startswith("Timing:") and "later" in c for c in causes)
+
+
 # ------------------------------------------------------------------ silent stems must not break the window (strict JSON)
 def test_silent_stem_results_are_strict_json(server, tmp_path):
     st, call, files = server

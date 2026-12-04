@@ -27,8 +27,13 @@ const ROLE_KEYWORDS: [Group, string[]][] = [
 ];
 
 /** The group a name suggests (a bus or channel name), or undefined. */
+/** Not part of the music (the Lab's NOT_MUSIC): click, guide / cue vocals, count-ins, timecode. */
+const NOT_MUSIC = ['click', 'clk', 'metronome', 'guide', 'cue', 'talkback', 'timecode', 'smpte'];
+const NOT_MUSIC_WORDS = new Set(['count', 'countin', 'countoff', 'ltc', 'mtc']);
+
 export function groupFromName(name: string): Group | undefined {
   const words = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.some((w) => NOT_MUSIC.some((k) => w.startsWith(k)) || NOT_MUSIC_WORDS.has(w))) return undefined;
   for (const [g, keys] of ROLE_KEYWORDS) if (words.some((w) => keys.some((k) => w.startsWith(k)))) return g;
   return undefined;
 }

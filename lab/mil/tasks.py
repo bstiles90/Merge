@@ -129,8 +129,9 @@ def validate(payload, report):
     align = None
     if master and ok and all(r.get("sr") == ok[0]["sr"] for r in ok) and "error" not in per_file[0]:
         report("Comparing the stems with the master", 0.9, "alignment")
+        detail: dict = {}
         try:
-            recon, align = _recon(master, [f["path"] for f in files if f.get("group")], report)
+            recon, align = _recon(master, [f["path"] for f in files if f.get("group")], report, detail=detail)
         except Exception as e:
             findings.append({"level": "info", "text": f"The stems could not be compared with the master ({e.__class__.__name__})."})
         if align is not None and abs(align) > 1.0:
@@ -140,10 +141,10 @@ def validate(payload, report):
             if recon > -15:
                 findings.append({"level": "warn", "text": f"The combined stems differ significantly from the {'mastered recording' if kind == 'reference' else 'stereo mix'} "
                                                           f"(reconstruction error {recon:.1f} dB). "
-                                                          + ("Possible causes: separation artefacts, a missing stem, or stems that were normalised. "
-                                                             "The reference will count less in the profile." if kind == "reference" else
-                                                             "The stereo mix probably includes master-bus processing that the stems don't have. "
+                                                          + ("The reference will count less in the profile." if kind == "reference" else
                                                              "Comparisons use the sum of the stems.")})
+                for why in _recon_causes(detail, kind):
+                    findings.append({"level": "info", "text": why})
             elif recon > -20:
                 findings.append({"level": "info", "text": f"The stems add up to the {'master' if kind == 'reference' else 'mix'} reasonably well (reconstruction error {recon:.1f} dB)."})
             elif recon < -60:
@@ -170,7 +171,25 @@ def validate(payload, report):
 RECON_EXCERPTS, RECON_EXCERPT_S = 12, 10.0
 
 
-def _recon(master, stems, report=None, n_excerpts=RECON_EXCERPTS, excerpt_s=RECON_EXCERPT_S):
+def _coarse_offset_s(a: np.ndarray, b: np.ndarray, sr: int, max_s: float = 10.0) -> float:
+    """Lag (s, + = b starts later in its file than a) between two signals' 10 ms level envelopes,
+    up to ±max_s: finds a count-in or a different start that the fine (±50 ms) check can't."""
+    hop = int(sr * 0.01)
+    n = min(len(a), len(b)) // hop
+    if n < 200:
+        return 0.0
+    ea = np.sqrt((a[: n * hop] ** 2).reshape(n, hop).mean(1))
+    eb = np.sqrt((b[: n * hop] ** 2).reshape(n, hop).mean(1))
+    ea, eb = ea - ea.mean(), eb - eb.mean()
+    m = min(int(max_s / 0.01), n - 1)
+    A, B = np.fft.rfft(ea, 2 * n), np.fft.rfft(eb, 2 * n)
+    c = np.fft.irfft(A * np.conj(B))
+    lags = np.concatenate([c[-m:], c[: m + 1]])
+    k = int(np.argmax(lags)) - m
+    return -k * 0.01
+
+
+def _recon(master, stems, report=None, n_excerpts=RECON_EXCERPTS, excerpt_s=RECON_EXCERPT_S, detail=None):
     """Reconstruction error (stems summed vs master) and stem alignment.
 
     Measured on `n_excerpts` excerpts of `excerpt_s` seconds spread evenly over the part of the song all
@@ -188,6 +207,8 @@ def _recon(master, stems, report=None, n_excerpts=RECON_EXCERPTS, excerpt_s=RECO
         x = stereo(sf.read(p, frames=len(m), dtype="float64", always_2d=True)[0])
         st[: len(x)] += x[: len(m)]
     align = io.estimate_offset(m.mean(axis=1), st.mean(axis=1), srate)
+    if detail is not None:
+        detail["coarse_offset_s"] = round(_coarse_offset_s(m.mean(axis=1), st.mean(axis=1), srate), 2)
     del m, st
     # reconstruction: evenly spaced excerpts over the common length
     common = min([sf.info(master).frames] + [sf.info(p).frames for p in stems])
@@ -198,7 +219,7 @@ def _recon(master, stems, report=None, n_excerpts=RECON_EXCERPTS, excerpt_s=RECO
     else:
         k = max(1, min(n_excerpts, common // L))
         starts = [int(round(i * (common - L) / max(k - 1, 1))) for i in range(k)]
-    num = den = 0.0
+    num = den = cross = ssq = 0.0
     handles = [sf.SoundFile(master)] + [sf.SoundFile(p) for p in stems]
     try:
         for i, s0 in enumerate(starts):
@@ -213,10 +234,44 @@ def _recon(master, stems, report=None, n_excerpts=RECON_EXCERPTS, excerpt_s=RECO
                 ssum[: len(x)] += x
             num += float(np.sum((blk - ssum) ** 2))
             den += float(np.sum(blk ** 2))
+            cross += float(np.sum(blk * ssum))
+            ssq += float(np.sum(ssum ** 2))
     finally:
         for h in handles:
             h.close()
+    if detail is not None and ssq > 0 and den > 0:
+        # the stems at the level that best matches the master: what's left is a different mix, not level
+        k = cross / ssq
+        detail["level_dB"] = round(10 * np.log10(ssq / den), 1)          # stems summed against the master
+        detail["polarity_inverted"] = bool(k < 0)
+        fit = max(den - cross * cross / ssq, 0.0)
+        detail["recon_at_matched_level_dB"] = round(10 * np.log10(fit / den + 1e-30), 1)
     return round(10 * np.log10(num / max(den, 1e-20) + 1e-30), 1), round(align, 2)
+
+
+def _recon_causes(d: dict, kind: str) -> list:
+    """Plain reasons for a poor reconstruction, from what _recon measured."""
+    other = "master" if kind == "reference" else "stereo mix"
+    out = []
+    off = d.get("coarse_offset_s") or 0.0
+    if abs(off) >= 0.05:
+        out.append(f"Timing: the music in the stems begins about {abs(off):.2f} s {'later' if off > 0 else 'earlier'} in the file than in the {other} "
+                   f"({'a count-in or pre-roll on the stems' if off > 0 else 'extra time at the start of the ' + other}, or a different edit). "
+                   f"Trim them so they start at the same point.")
+    if d.get("polarity_inverted"):
+        out.append(f"Polarity: the stems add up upside down against the {other} (one side is polarity-inverted).")
+    lvl, fit = d.get("level_dB"), d.get("recon_at_matched_level_dB")
+    if lvl is not None and abs(lvl) >= 3:
+        out.append(f"Level: together the stems are {abs(lvl):.1f} dB {'louder' if lvl > 0 else 'quieter'} than the {other} "
+                   f"(stems that were mastered, limited or normalised one by one). At matched level they'd add up with an error of {fit:.1f} dB."
+                   + (" Level alone explains most of it: balance, tone, width and tail compare the stems with each other, so they're still useful."
+                      if fit is not None and fit < -15 else ""))
+    if fit is not None and fit >= -15 and abs(off) < 0.05:
+        out.append(f"Even at matched level they don't match: most likely the {other} is a different mix or version than the stems "
+                   "(an album master next to a multitrack pack often is), or a stem is missing or doubled. "
+                   "Check that every stem is the same song version and nothing is in twice. Without the master, the stems alone still give "
+                   "balance, tone, width and tail.")
+    return out
 
 
 # ============================================================================ programme analysis of references

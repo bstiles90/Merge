@@ -39,6 +39,9 @@ GROUP_LABEL = {"vocals": "Vocals", "drums": "Drums", "bass": "Bass", "guitars": 
 
 # Filename keyword -> group. Checked in order; first match wins. Logic Pro's Stem Splitter
 # produces Vocals / Drums / Bass / Guitar / Piano / Other.
+NOT_MUSIC = ["click", "clk", "metronome", "guide", "cue", "talkback", "timecode", "smpte"]
+NOT_MUSIC_WORDS = {"count", "countin", "countoff", "ltc", "mtc"}
+
 ROLE_KEYWORDS = [
     ("drums", ["drum", "kit", "kick", "snare", "tom", "overhead", "oh", "cymbal", "hat", "hihat", "perc", "room"]),
     ("bass", ["bass", "sub"]),
@@ -62,6 +65,9 @@ def role_for(filename: str, overrides: dict | None = None) -> str | None:
                 return None if v in ("exclude", "ignore", "") else v
     words = re.sub(r"[^a-z0-9]", " ", stem.lower()).split()
     if any(w in ("master", "mix", "2track", "stereomix") for w in words):
+        return None
+    # not part of the music: click, guide / cue vocals, count-ins, timecode (multitrack packs have them)
+    if any(w.startswith(k) for w in words for k in NOT_MUSIC) or any(w in NOT_MUSIC_WORDS for w in words):
         return None
     for group, keys in ROLE_KEYWORDS:
         if any(w.startswith(k) for w in words for k in keys):

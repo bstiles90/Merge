@@ -17,6 +17,8 @@ describe('Intelligence balance: groups', () => {
     expect(g('Bass DI', [], 'none')).toBeUndefined(); // left out by the engineer
     expect(g('Loop', [], 'synths')).toBe('synths'); // chosen by the engineer
     expect(groupFromName('Room L')).toBe('drums');
+    expect(groupFromName('Click Track')).toBeUndefined(); // not music, not Synths
+    expect(groupFromName('Guide')).toBeUndefined();
   });
 });
 
