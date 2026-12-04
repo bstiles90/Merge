@@ -840,11 +840,29 @@ def _resolve_audio(st, q):
     return Path(q["path"][0])
 
 
+_PEAKS_CACHE: dict = {}
+_PEAKS_LOCK = threading.Lock()
+
+
 def peaks(path: Path, n: int = 2000) -> dict:
-    """Waveform overview (max |x| per bucket), cached by fingerprint."""
+    """Waveform overview (max |x| per bucket). Kept in memory by file, size and date, so pages that
+    come back don't read whole long files again; one at a time, so a page asking for many
+    waveforms at once doesn't crowd out the window."""
+    st_ = path.stat()
+    key = (str(path), st_.st_size, st_.st_mtime_ns, n)
+    with _PEAKS_LOCK:
+        if key in _PEAKS_CACHE:
+            return _PEAKS_CACHE[key]
+        out = _peaks(path, n)
+        if len(_PEAKS_CACHE) > 128:
+            _PEAKS_CACHE.pop(next(iter(_PEAKS_CACHE)))
+        _PEAKS_CACHE[key] = out
+        return out
+
+
+def _peaks(path: Path, n: int) -> dict:
     import numpy as np
     import soundfile as sf
-    from .store import fingerprint
     info = sf.info(str(path))
     n = max(100, min(n, 20000))
     per = max(1, info.frames // n)

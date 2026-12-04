@@ -114,13 +114,21 @@ def run_window(state, url, audio_check=False):
     win.events.loaded += on_loaded
     if os.environ.get("MIL_UICHECK_DIR"):  # CI: drive the import wizard in the real window, watch the main thread
         def ui_watch():
+            import faulthandler
             import time
             t0, worst, samples = time.time(), 0.0, 0
             while time.time() - t0 < 900 and not state.ui_check:
                 done = threading.Event()
                 a = time.time()
+                # if the window doesn't answer within 3 s, print every thread's stack (from a C watchdog
+                # thread, so it works even while Python is held): shows what blocks the window
+                faulthandler.dump_traceback_later(3, repeat=False, file=sys.stdout)
                 threading.Thread(target=lambda: (win.evaluate_js("1"), done.set()), daemon=True).start()
-                if not done.wait(30):
+                ok_ = done.wait(30)
+                faulthandler.cancel_dump_traceback_later()
+                if time.time() - a > 3:
+                    print(f"[lab] ui check: the window answered after {time.time() - a:.1f} s (stacks above)", flush=True)
+                if not ok_:
                     worst = max(worst, 30.0)
                     print("[lab] ui check: main thread or page did not answer for 30 s", flush=True)
                 else:
