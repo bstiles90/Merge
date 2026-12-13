@@ -11,6 +11,7 @@ import { MidiPanel } from './PatchView';
 import { SurfacesPanel } from './SurfacesPanel';
 import { LineCheckPanel } from './LineCheckPanel';
 import { OscPanel } from './OscPanel';
+import { RemotePanel } from './RemotePanel';
 
 
 function LayerEditor() {
@@ -193,6 +194,7 @@ export function SetupView() {
           <div className="col">
             <MidiPanel />
             <OscPanel />
+            <RemotePanel />
           </div>
         </div>
       )}

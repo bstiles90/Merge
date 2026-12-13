@@ -7,6 +7,7 @@
 #include "PluginHost.h"
 #include "MidiPorts.h"
 #include "WebSocketServer.h"
+#include "BoothRemote.h"
 #include "Osc.h"
 #include "Soak.h"
 
@@ -44,6 +45,7 @@ public:
     bool start (const Options&);
     juce::String statusText() const;
     WebSocketServer& server() { return ws; }
+    BoothRemote& boothRemote() { return remote; }
     PluginHost& host() { return plugins; }
     Mixer& mixer() { return mix; }
 
@@ -121,6 +123,8 @@ private:
     Mixer mix;
     PluginHost plugins;
     WebSocketServer ws;
+    BoothRemote remote; // the booth remote: a network page that watches (and with a PIN, rides) the console
+    void applyRemoteSettings();
     NetworkMidi netMidi; // RTP-MIDI / Bonjour surfaces
     MidiPorts midi;      // control surfaces
     std::unique_ptr<VirtualDevice> virtualDevice;

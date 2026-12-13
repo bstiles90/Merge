@@ -85,6 +85,7 @@ target_sources(MergeEngine PRIVATE
   src/Plan.cpp
   src/PluginHost.cpp
   src/WebSocketServer.cpp
+  src/BoothRemote.cpp
   src/SelfTest.cpp
   src/TruePeak.cpp
   src/ConsoleWindow.cpp)

@@ -59,6 +59,15 @@ bool WebSocketServer::isAllowedOrigin (const juce::String& origin)
     return (scheme == "http" || scheme == "https") && (host == "localhost" || host == "127.0.0.1" || host == "[::1]");
 }
 
+bool WebSocketServer::isSameOrigin (const juce::String& origin, const juce::String& hostHeader)
+{
+    if (origin.isEmpty()) return true;
+    const auto scheme = origin.upToFirstOccurrenceOf (":", false, false).toLowerCase();
+    if (scheme != "http" && scheme != "https") return false;
+    const auto originHost = origin.fromFirstOccurrenceOf ("://", false, false).upToFirstOccurrenceOf ("/", false, false).trim().toLowerCase();
+    return originHost.isNotEmpty() && originHost == hostHeader.trim().toLowerCase();
+}
+
 // ------------------------------------------------------------------ client
 class WebSocketServer::Client : public juce::Thread
 {
@@ -145,7 +154,7 @@ private:
             if (! readExact (&c, 1)) return false;
             req += c;
         }
-        juce::String key, origin, upgrade;
+        juce::String key, origin, upgrade, host;
         const auto requestLine = req.upToFirstOccurrenceOf ("\r\n", false, false);
         for (auto line : juce::StringArray::fromLines (req))
         {
@@ -154,6 +163,7 @@ private:
             if (name == "sec-websocket-key") key = value;
             else if (name == "origin") origin = value;
             else if (name == "upgrade") upgrade = value.toLowerCase();
+            else if (name == "host") host = value;
         }
         if (upgrade != "websocket" && requestLine.startsWith ("GET ") && server.onHttpGet)
         {
@@ -173,7 +183,8 @@ private:
             }
             return false;
         }
-        if (upgrade != "websocket" || key.isEmpty() || ! isAllowedOrigin (origin))
+        const bool originOk = server.network ? isSameOrigin (origin, host) : isAllowedOrigin (origin);
+        if (upgrade != "websocket" || key.isEmpty() || ! originOk)
         {
             const juce::String resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
             writeAll (resp.toRawUTF8(), resp.length());
@@ -248,7 +259,7 @@ public:
         socket.close();
         stopThread (2000);
     }
-    bool bind (int port) { return socket.createListener (port, "127.0.0.1"); }
+    bool bind (int port) { return socket.createListener (port, server.network ? juce::String() : juce::String ("127.0.0.1")); }
     void run() override
     {
         while (! threadShouldExit())
@@ -288,6 +299,7 @@ bool WebSocketServer::start (int p)
 void WebSocketServer::stop()
 {
     listener.reset();
+    port = 0;
     std::vector<std::unique_ptr<Client>> toDelete;
     {
         std::lock_guard<std::mutex> g (clientsLock);

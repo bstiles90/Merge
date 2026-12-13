@@ -26,6 +26,10 @@ public:
 
     bool start (int port);
     void stop();
+    /** Network mode (the booth remote): listen on every interface, not just this computer, and
+        accept web pages only from the address the page itself was served from. Set before start(). */
+    void setNetwork (bool on) { network = on; }
+    bool isNetwork() const { return network; }
     int getPort() const { return port; }
 
     void sendTo (int clientId, const juce::String& text);
@@ -44,6 +48,9 @@ public:
     // exposed for the self-tests
     static juce::String acceptKeyFor (const juce::String& secWebSocketKey);
     static bool isAllowedOrigin (const juce::String& origin);
+    /** Network mode: a page may connect only if it came from this server (its Origin names the
+        same host and port the request was sent to). No Origin = a native client. */
+    static bool isSameOrigin (const juce::String& origin, const juce::String& hostHeader);
 
 private:
     class Client;
@@ -51,6 +58,7 @@ private:
     void removeClient (Client*);
 
     int port = 0;
+    bool network = false;
     std::unique_ptr<Listener> listener;
     mutable std::mutex clientsLock;
     std::vector<std::unique_ptr<Client>> clients;

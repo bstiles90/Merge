@@ -92,6 +92,68 @@ void testProtocolBasics()
     check (WebSocketServer::isAllowedOrigin ("juce://juce.backend") && WebSocketServer::isAllowedOrigin ("https://juce.backend"),
            "embedded console origin allowed (macOS/Linux + Windows)");
 
+    std::cout << "Booth remote" << std::endl;
+    {
+        check (WebSocketServer::isSameOrigin ("http://192.168.1.20:18680", "192.168.1.20:18680"), "network page from this server may connect");
+        check (! WebSocketServer::isSameOrigin ("http://evil.example.com", "192.168.1.20:18680")
+                   && ! WebSocketServer::isSameOrigin ("http://192.168.1.20:9999", "192.168.1.20:18680"),
+               "a page from anywhere else is refused");
+        BoothRemote br;
+        double now = 1000;
+        br.nowMs = [&] { return now; };
+        std::map<int, juce::StringArray> got;
+        juce::StringArray console;
+        br.toClientForTest = [&] (int id, const juce::String& t) { got[id].add (t); };
+        br.toConsole = [&] (const juce::String& t) { console.add (t); };
+        auto last = [&] (int id) { return got[id].isEmpty() ? juce::var() : juce::JSON::parse (got[id][got[id].size() - 1]); };
+        auto osc = juce::String (R"({"type":"remote.osc","address":"/merge/ch/3/fader","args":[-5]})");
+        auto oscsToConsole = [&] { int n = 0; for (auto& t : console) n += juce::JSON::parse (t)["type"].toString() == "osc" ? 1 : 0; return n; };
+
+        br.fromConsole ("remote.state", R"({"type":"remote.state","state":{"showName":"Test"}})");
+        br.clientConnected (1);
+        check (got[1].size() == 2 && juce::JSON::parse (got[1][1])["state"]["showName"].toString() == "Test",
+               "a page that connects gets the newest console state");
+        br.fromClient (1, osc);
+        check (oscsToConsole() == 0, "a viewer can't move anything");
+        br.fromClient (1, R"({"type":"plan","plan":{}})");
+        br.fromClient (1, R"({"type":"device.set","inputDevice":"x"})");
+        check (console.size() == 1, "other message types from a remote page are ignored (only status went to the console)");
+        br.fromClient (1, R"({"type":"remote.auth","pin":"1234"})");
+        check (! (bool) last (1)["ok"], "with no PIN set, control stays off");
+
+        br.configure (false, 18690, "4321");
+        br.fromClient (1, R"({"type":"remote.auth","pin":"0000"})");
+        check (! (bool) last (1)["ok"] && last (1)["error"].toString().contains ("Wrong"), "a wrong PIN is refused");
+        br.fromClient (1, R"({"type":"remote.auth","pin":"4321"})");
+        check ((bool) last (1)["ok"], "the right PIN gives control");
+        br.fromClient (1, osc);
+        const auto fwd = juce::JSON::parse (console[console.size() - 1]);
+        check (oscsToConsole() == 1 && fwd["address"].toString() == "/merge/ch/3/fader" && (double) fwd["args"][0] == -5.0,
+               "a controller's fader move goes to the console as OSC");
+        br.fromClient (1, R"({"type":"remote.osc","address":"/other/thing","args":[1]})");
+        check (oscsToConsole() == 1, "only /merge/ addresses are passed on");
+        br.configure (false, 18690, "9999");
+        br.fromClient (1, osc);
+        check (oscsToConsole() == 1, "changing the PIN takes control away");
+
+        br.clientConnected (2);
+        for (int i = 0; i < BoothRemote::kMaxWrongPins; ++i) br.fromClient (2, R"({"type":"remote.auth","pin":"1"})");
+        br.fromClient (2, R"({"type":"remote.auth","pin":"9999"})");
+        check (! (bool) last (2)["ok"] && last (2)["error"].toString().contains ("Too many"), "too many wrong PINs locks control for a while");
+        now += BoothRemote::kLockoutMs + 1;
+        br.fromClient (2, R"({"type":"remote.auth","pin":"9999"})");
+        check ((bool) last (2)["ok"], "after the wait the right PIN works again");
+        br.clientGone (2);
+        check ((int) br.status()["viewers"] == 1 && (int) br.status()["controllers"] == 0, "status counts open pages and controllers");
+
+        // the network listener itself
+        br.toClientForTest = nullptr;
+        const auto st = br.configure (true, 18697, "9999");
+        check ((bool) st["listening"], "the booth remote listens on the network", st["error"].toString());
+        br.configure (false, 18697, "9999");
+        check (! (bool) br.status()["listening"], "turned off, it stops listening");
+    }
+
     std::cout << "Embedded console files" << std::endl;
     juce::TemporaryFile tmpDir;
     const auto ui = tmpDir.getFile();

@@ -236,6 +236,7 @@ Engine::Engine()
     netMidi.onMidi = [this] (const std::vector<uint8_t>& m) { midi.inject (NetworkMidi::ownPortName, m); };
     plugins.onInstancesChanged = [this] { if (! lastPlan.isVoid()) applyPlan (lastPlan); };
     ws.onMessage = [this] (int id, const juce::String& t) { handleMessage (id, t); };
+    remote.toConsole = [this] (const juce::String& t) { ws.broadcast (t); };
     ws.onConnect = [this] (int id) {
         std::cout << "[ws] UI client connected" << std::endl;
         send (obj ({ { "type", "hello" }, { "engine", "merge-engine" }, { "version", MERGE_ENGINE_VERSION }, { "crashed", crashedLastRun }, { "crashedPlugin", crashedPlugin } }), id);
@@ -319,8 +320,18 @@ bool Engine::start (const Options& opt)
     startTimerHz (30);
     // if another copy of Merge already uses the port, take the next free one (the window is told which)
     for (int p = opt.port; p < opt.port + 10; ++p)
-        if (ws.start (p)) return true;
+        if (ws.start (p))
+        {
+            if (! opt.virtualDevice) applyRemoteSettings(); // the booth remote, if it was on last time
+            return true;
+        }
     return false;
+}
+
+void Engine::applyRemoteSettings()
+{
+    remote.configure (engineSettings().getBoolValue ("remoteEnabled", false), engineSettings().getIntValue ("remotePort", 18680),
+                      engineSettings().getValue ("remotePin"));
 }
 
 bool Engine::restoreSavedDevice()
@@ -833,6 +844,7 @@ void Engine::handleMessage (int clientId, const juce::String& text)
     // trace: what the console asks for (not the high-rate messages), plus console errors
     if (type == "ui.log") { std::cout << "[ui] " << msg["text"].toString() << std::endl; return; }
     if (type == "midi.out") { midi.out (msg["port"].toString(), msg["msgs"]); return; } // high rate: no trace
+    if (type == "remote.state" || type == "remote.meters") { remote.fromConsole (type, text); return; } // high rate: no trace
     if (type != "plan" && type != "dock.bounds" && type != "insert.param" && type != "ping" && type != "show.autosave")
         std::cout << "[msg] " << type << (msg["slotId"].isString() ? " " + msg["slotId"].toString() : juce::String()) << std::endl;
     if (type == "plan") applyPlan (msg["plan"]);
@@ -867,6 +879,15 @@ void Engine::handleMessage (int clientId, const juce::String& text)
         send (applyOsc(), clientId);
     }
     else if (type == "osc.get") send (applyOsc(), clientId);
+    else if (type == "remote.config")
+    {
+        engineSettings().setValue ("remoteEnabled", (bool) msg["enabled"]);
+        if (const int p = (int) msg["port"]; p > 1023 && p < 65536) engineSettings().setValue ("remotePort", p);
+        if (msg.hasProperty ("pin")) engineSettings().setValue ("remotePin", msg["pin"].toString().retainCharacters ("0123456789").substring (0, 8));
+        engineSettings().saveIfNeeded();
+        applyRemoteSettings(); // (its status goes to every console window)
+    }
+    else if (type == "remote.get") send (remote.status(), clientId);
     else if (type.startsWith ("soak.")) handleSoakMessage (clientId, type, msg);
     else if (type.startsWith ("show.") || type == "logic.open" || type == "media.import" || type == "media.check" || type == "media.relink" || type == "diag.save" || type == "intel.save" || type == "intel.open") handleShowMessage (clientId, type, msg); // file dialogs
     else if (type == "transport") handleTransport (clientId, msg);

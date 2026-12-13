@@ -103,6 +103,14 @@ ConsoleWindow::ConsoleWindow (Engine& e, const juce::String& devUrl)
         if (! r) return std::nullopt;
         return WebSocketServer::HttpResponse { r->mimeType, juce::MemoryBlock (r->data.data(), r->data.size()) };
     };
+    // the booth remote serves only its own page on the network ("/" is the booth page, never the console)
+    engine.boothRemote().server().onHttpGet = [dir] (const juce::String& path) -> std::optional<WebSocketServer::HttpResponse> {
+        auto p = path.upToFirstOccurrenceOf ("?", false, false);
+        if (p == "/" || p == "/index.html" || p == "/remote") p = "/remote.html";
+        auto r = loadUiResource (dir, p);
+        if (! r) return std::nullopt;
+        return WebSocketServer::HttpResponse { r->mimeType, juce::MemoryBlock (r->data.data(), r->data.size()) };
+    };
 
     browser = std::make_unique<juce::WebBrowserComponent> (options);
     browser->setSize (1600, 1000);

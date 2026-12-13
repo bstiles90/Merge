@@ -5,6 +5,7 @@
 
 import { create } from 'zustand';
 import { buildMixPlan } from '../core/plan';
+import { startRemoteFeed } from './remoteFeed';
 import { setNativePlugins, type PluginFormat } from '../core/plugins';
 import { parseShow, serializeShow, stateOnly, useConsole } from '../core/store';
 import { withoutHistory } from '../core/history';
@@ -139,6 +140,8 @@ interface NativeState {
   soakReport?: SoakReport | null;
   /** OSC control (Setup → Surfaces): listening state from the engine */
   osc?: { enabled: boolean; port: number; listening: boolean; error?: string; last?: string };
+  /** booth remote: a page on another computer that watches the console (and with the PIN, rides faders) */
+  remote?: { enabled: boolean; port: number; listening: boolean; error?: string; urls: string[]; viewers: number; controllers: number; pin: string };
   /** timed show backups on disk, newest first (asked for by the restore menu) */
   backups?: { file: string; time: number; size: number }[];
   /** a plugin stalled a mixer worker: offer to switch it off */
@@ -244,6 +247,29 @@ function takeChunk(m: { id: number; i: number; n: number; data: string }): strin
 
 export function sendNative(msg: object) {
   wsSend(JSON.stringify(msg));
+}
+
+let boothFeedStarted = false;
+/** The booth remote's feed (state + meters to the network page while one is open); once per app run. */
+function startBoothFeed() {
+  if (boothFeedStarted) return;
+  boothFeedStarted = true;
+  startRemoteFeed({
+    viewers: () => (useNative.getState().status === 'connected' ? useNative.getState().remote?.viewers ?? 0 : 0),
+    state: () => stateOnly(useConsole.getState()),
+    device: () => {
+      const d = useNative.getState().device;
+      if (!d) return undefined;
+      return { name: d.virtual ? 'No audio device' : d.inputDevice || d.outputDevice, sampleRate: d.sampleRate, bufferSize: d.bufferSize };
+    },
+    meters: () => meters,
+    loudness: () => loudness,
+    perf: () => {
+      const p = useNative.getState().perf;
+      return p ? { load: p.load, xruns: p.xruns, late: p.late } : undefined;
+    },
+    send: sendNative,
+  });
 }
 
 /** Inside the app: write a line to the engine's log (console errors and start-up steps). */
@@ -645,6 +671,9 @@ function onMessage(m: any) {
     case 'osc.status':
       useNative.setState({ osc: { enabled: !!m.enabled, port: m.port, listening: !!m.listening, error: m.error || undefined, last: useNative.getState().osc?.last } });
       break;
+    case 'remote.status':
+      useNative.setState({ remote: { enabled: !!m.enabled, port: m.port, listening: !!m.listening, error: m.error || undefined, urls: Array.isArray(m.urls) ? m.urls : [], viewers: Number(m.viewers) || 0, controllers: Number(m.controllers) || 0, pin: String(m.pin ?? '') } });
+      break;
     case 'osc': {
       const args: unknown[] = Array.isArray(m.args) ? m.args : [];
       const st = useConsole.getState();
@@ -858,6 +887,8 @@ export function connectNative(url = useNative.getState().url): Promise<void> {
         setSurfaceSaver((text) => sendNative({ type: 'show.surfaces.save', text }));
         sendNative({ type: 'show.surfaces.load' });
         sendNative({ type: 'osc.get' });
+        sendNative({ type: 'remote.get' });
+        startBoothFeed();
         sendNative({ type: 'soak.status' }); // a soak run that was going when Merge quit carries on
       }
       attachNative(sendNative); // MIDI for surfaces goes through the engine
