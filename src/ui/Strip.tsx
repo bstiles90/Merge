@@ -9,7 +9,7 @@ import { useConsole } from '../core/store';
 import { setSlotOffline } from '../core/pluginOff';
 import type { Bus, Channel, InsertSlot, Send, StripRef } from '../core/types';
 import { applyTapValue, sendTap, tapChoices, tapCode, tapValue } from '../core/sends';
-import { Fader, Knob, Meter, MeterScale, PeakReadout, Toggle, parsePan } from './controls';
+import { ConfirmButton, Fader, Knob, Meter, MeterScale, PeakReadout, Toggle, parsePan } from './controls';
 import { setStripFader } from '../control/midi';
 import { createsLoop } from '../core/plan';
 import { createBus, isCreated, routableBuses } from '../core/buses';
@@ -363,7 +363,7 @@ const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 const pluginName = (id: string, fallback?: string) => getPlugin(id)?.name ?? fallback ?? 'Plugin';
 
 /** One send on the strip (like Logic): the bus name over its level, and its tap point beside it.
- *  Drag sideways for level, double-click on/off; the tap code opens the menu (tap point, on/off,
+ *  Drag sideways for level, double-click on/off, ✕ (click twice) removes it; the tap code opens the menu (tap point, on/off,
  *  change bus, remove). */
 export function SendRow({ ch: chan, bus, b }: { ch?: Channel; bus?: Bus; b: Bus }) {
   const s = useConsole();
@@ -411,6 +411,7 @@ export function SendRow({ ch: chan, bus, b }: { ch?: Channel; bus?: Bus; b: Bus 
         <span className="sr-fill" style={{ width: `${frac * 100}%` }} />
         <span className="sr-name">{b.name}</span>
       </div>
+      <ConfirmButton className="sr-x" ask="Remove?" title={`Remove the send to ${b.name}`} onConfirm={() => menu('remove')}>✕</ConfirmButton>
       <span className="sr-tap" title={`Tap: ${tapName}. Click for options`}>
         {code}
         <select value="" onChange={(e) => menu(e.target.value)}>
